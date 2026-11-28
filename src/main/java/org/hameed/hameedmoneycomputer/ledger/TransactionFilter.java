@@ -4,11 +4,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
- * Transaction search criteria; null fields are ignored. Dates are inclusive and interpreted in the app timezone.
+ * Transaction search criteria; null fields are ignored. Dates are inclusive booking dates.
  * The amount range matches when either side's amount falls inside it.
  */
 public record TransactionFilter(
-        TransactionType type,
+        TransactionKind kind,
         Long fromAccountId,
         Long toAccountId,
         LocalDate dateFrom,
@@ -18,8 +18,12 @@ public record TransactionFilter(
         BigDecimal maxAmount,
         Long involvedAccountId
 ) {
-    public TransactionFilter(TransactionType type, Long fromAccountId, Long toAccountId,
+    public TransactionFilter(TransactionKind kind, Long fromAccountId, Long toAccountId,
                              LocalDate dateFrom, LocalDate dateTo) {
-        this(type, fromAccountId, toAccountId, dateFrom, dateTo, null, null, null, null);
+        this(kind, fromAccountId, toAccountId, dateFrom, dateTo, null, null, null, null);
+    }
+
+    public static TransactionFilter all() {
+        return new TransactionFilter(null, null, null, null, null);
     }
 }

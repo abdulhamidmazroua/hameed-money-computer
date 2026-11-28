@@ -7,6 +7,9 @@ import org.hameed.hameedmoneycomputer.reporting.DataIntegrityReport;
 import org.hameed.hameedmoneycomputer.reporting.IncomeReport;
 import org.hameed.hameedmoneycomputer.reporting.LedgerAudit;
 import org.hameed.hameedmoneycomputer.reporting.NetworthReport;
+import org.hameed.hameedmoneycomputer.reporting.ReportLine;
+import org.hameed.hameedmoneycomputer.shared.DateUtil;
+import org.hameed.hameedmoneycomputer.shared.Money;
 
 import java.io.PrintWriter;
 import java.math.BigDecimal;
@@ -15,41 +18,41 @@ import java.text.NumberFormat;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
-/** Terminal rendering of reports and audits. */
+/**
+ * Terminal rendering of reports and audits. Lines in another asset show the native amount and the date of the price
+ * used; {@code *} marks a price more than a week older than the report date.
+ */
 final class ReportPrinter {
 
     private static final String SEP = "──────────────────────────────────────────────────────────";
-    private static final String NW_SEP = "──────────────────────────────────────────────";
+    private static final String LINE_FORMAT = "    %-31s %14s %s%s%n";
+    private static final String TOTAL_FORMAT = "  %-33s %14s %s%n";
+    private static final String RULE = "  %-33s %14s%n".formatted("", "──────────────");
 
     private ReportPrinter() {
     }
 
     static void print(PrintWriter out, NetworthReport r) {
-        NumberFormat nf = twoDecimals();
-        out.println(NW_SEP);
-        out.printf("  Net Worth Report — %s%n", r.currency());
-        out.println(NW_SEP);
+        NumberFormat nf = CommandsUtil.twoDecimals();
+        out.println(SEP);
+        out.printf("  Net Worth Report — %s — %s%n", r.currency(), DateUtil.formatDate(r.asOf()));
+        out.println(SEP);
 
-        printNetworthLines(out, "ASSETS", r.assetLines(), r.currency(), nf);
-        if (!r.assetLines().isEmpty()) {
-            out.printf("  %-33s %11s %s%n", "", "───────────", "");
-        }
-        out.printf("  %-33s %11.2f %s%n", "Total Assets", r.totalAssets(), r.currency());
+        printSection(out, nf, "ASSETS", r.assetLines(), null);
+        out.print(RULE);
+        out.printf(TOTAL_FORMAT, "Total Assets", nf.format(r.totalAssets().amount()), r.currency());
         out.println();
-
-        printNetworthLines(out, "LIABILITIES", r.liabilityLines(), r.currency(), nf);
-        if (!r.liabilityLines().isEmpty()) {
-            out.printf("  %-33s %11s %s%n", "", "───────────", "");
-        }
-        out.printf("  %-33s %11.2f %s%n", "Total Liabilities", r.totalLiabilities(), r.currency());
-
-        out.println(NW_SEP);
-        out.printf("  %-33s %11.2f %s%n", "NET WORTH", r.netWorth(), r.currency());
-        out.println(NW_SEP);
+        printSection(out, nf, "LIABILITIES", r.liabilityLines(), null);
+        out.print(RULE);
+        out.printf(TOTAL_FORMAT, "Total Liabilities", nf.format(r.totalLiabilities().amount()), r.currency());
+        out.println(SEP);
+        out.printf(TOTAL_FORMAT, "NET WORTH", nf.format(r.netWorth().amount()), r.currency());
+        out.println(SEP);
+        printFooter(out, r.notes());
     }
 
     static void print(PrintWriter out, IncomeReport r) {
-        NumberFormat nf = twoDecimals();
+        NumberFormat nf = CommandsUtil.twoDecimals();
         out.println(SEP);
         out.printf("  Income Report — %s%n", r.currency());
         out.printf("  Period: %s%n", r.period().describe());
@@ -58,51 +61,48 @@ final class ReportPrinter {
         if (r.lines().isEmpty()) {
             out.println("  No income recorded for this period.");
             out.println(SEP);
+            printFooter(out, r.notes());
             return;
         }
-
-        out.println("  INCOME BY SOURCE");
-        boolean anyForeign = false;
-        for (IncomeReport.IncomeLine line : r.lines()) {
-            anyForeign |= printFlowLine(out, nf, r.currency(), line.accountName(), line.nativeAmount(),
-                    line.convertedAmount(), line.assetSymbol(), r.totalIncome());
-        }
-        out.printf("  %-33s %14s%n", "", "──────────────");
-        out.printf("  %-33s %14s %s%n", "Total Income", nf.format(r.totalIncome()), r.currency());
+        printSection(out, nf, "INCOME BY SOURCE", r.lines(), r.totalIncome());
+        out.print(RULE);
+        out.printf(TOTAL_FORMAT, "Total Income", nf.format(r.totalIncome().amount()), r.currency());
         out.println(SEP);
-        if (anyForeign) {
-            out.println("  Foreign amounts converted at current rates.");
-        }
+        printRatesDate(out, r.lines(), r.ratesAsOf());
+        printFooter(out, r.notes());
     }
 
     static void print(PrintWriter out, CashflowReport r) {
-        NumberFormat nf = twoDecimals();
+        NumberFormat nf = CommandsUtil.twoDecimals();
         String currency = r.currency();
         out.println(SEP);
         out.printf("  Cash Flow Report — %s%n", currency);
         out.printf("  Period: %s%n", r.period().describe());
         out.println(SEP);
 
-        boolean anyForeign = printFlowSection(out, nf, currency, "INFLOWS (Income)", r.incomeLines(), r.totalIncome(), "Total Income");
+        printSection(out, nf, "INFLOWS (Income)", r.incomeLines(), r.totalIncome());
+        out.print(RULE);
+        out.printf(TOTAL_FORMAT, "Total Income", nf.format(r.totalIncome().amount()), currency);
         out.println();
-        anyForeign |= printFlowSection(out, nf, currency, "OUTFLOWS (Expenses)", r.expenseLines(), r.totalExpenses(), "Total Expenses");
+        printSection(out, nf, "OUTFLOWS (Expenses)", r.expenseLines(), r.totalExpenses());
+        out.print(RULE);
+        out.printf(TOTAL_FORMAT, "Total Expenses", nf.format(r.totalExpenses().amount()), currency);
         out.println(SEP);
 
         out.println("  SUMMARY");
-        out.printf("    %-31s %14s %s%n", "Net Cash Flow", signed(nf, r.netCashFlow()), currency);
+        out.printf("    %-31s %14s %s%n", "Net Cash Flow", signed(nf, r.netCashFlow().amount()), currency);
         out.printf("    %-31s %14s%n", "Savings Rate",
                 r.savingsRate() == null ? "n/a" : r.savingsRate().setScale(1, RoundingMode.HALF_UP).toPlainString() + "%");
         out.printf("    %-31s %14s%n", "Elapsed Months", r.elapsedMonths().setScale(2, RoundingMode.HALF_UP).toPlainString());
         out.printf("    %-31s %14s %s%n", "Avg Monthly Burn",
-                r.avgMonthlyBurn() == null ? "n/a" : nf.format(r.avgMonthlyBurn()), currency);
-        out.printf("    %-31s %14s %s%n", "Liquid Cash (now)", nf.format(r.liquidCash()), currency);
+                r.avgMonthlyBurn() == null ? "n/a" : nf.format(r.avgMonthlyBurn().amount()), currency);
+        out.printf("    %-31s %14s %s%n", "Liquid Cash (today)", nf.format(r.liquidCash().amount()), currency);
         out.printf("    %-31s %14s%n", "Runway",
                 r.runwayMonths() == null ? "∞" : r.runwayMonths().setScale(1, RoundingMode.HALF_UP).toPlainString() + " months");
         out.println(SEP);
-        if (anyForeign) {
-            out.println("  Foreign amounts converted at current rates.");
-        }
-        out.println("  Transfers and system adjustments are excluded.");
+        printRatesDate(out, concat(r.incomeLines(), r.expenseLines()), r.ratesAsOf());
+        out.println("  Transfers, exchanges and adjustments are not income or expenses.");
+        printFooter(out, r.notes());
     }
 
     static void print(PrintWriter out, DataIntegrityReport r) {
@@ -128,7 +128,7 @@ final class ReportPrinter {
         out.printf("Account:   %s (ID: %d)%n", account.name(), account.id());
         out.printf("Asset:     %s%n", assetLabel);
         out.printf("Type:      %s | Internal: %s%n", account.type(), account.internal());
-        out.printf("Balance:   %s%n", audit.balance().toPlainString());
+        out.printf("Balance:   %s%n", audit.balance() == null ? "(folder)" : audit.balance());
         out.printf("Transactions: %d (%s)%n", audit.transactionCount(), dateRange);
         out.println();
     }
@@ -154,41 +154,46 @@ final class ReportPrinter {
         out.println();
     }
 
-    private static void printNetworthLines(PrintWriter out, String title, List<NetworthReport.NetworthLine> lines,
-                                           String currency, NumberFormat nf) {
-        out.printf("  %s%n", title);
-        for (NetworthReport.NetworthLine line : lines) {
-            out.printf("    %-31s %11s %s%n", line.accountName(), nf.format(line.convertedBalance()), currency);
-        }
-    }
-
-    /** @return true when any line is in a currency other than the report currency */
-    private static boolean printFlowSection(PrintWriter out, NumberFormat nf, String currency, String title,
-                                            List<CashflowReport.FlowLine> lines, BigDecimal total, String totalLabel) {
+    /**
+     * Prints a titled list of lines; with a {@code total}, each line also shows its share of it.
+     */
+    private static void printSection(PrintWriter out, NumberFormat nf, String title, List<ReportLine> lines, Money total) {
         out.println("  " + title);
         if (lines.isEmpty()) {
             out.println("    (none)");
-            return false;
+            return;
         }
-        boolean anyForeign = false;
-        for (CashflowReport.FlowLine line : lines) {
-            anyForeign |= printFlowLine(out, nf, currency, line.accountName(), line.nativeAmount(),
-                    line.convertedAmount(), line.assetSymbol(), total);
+        for (ReportLine line : lines) {
+            String value = line.hasPrice() ? nf.format(line.converted().amount()) : "n/a";
+            String currency = line.hasPrice() ? line.converted().asset() + (line.stale() ? "*" : " ") : "    ";
+            StringBuilder extra = new StringBuilder();
+            if (total != null && line.hasPrice()) {
+                extra.append(' ').append("%6s".formatted(share(line.converted().amount(), total.amount())));
+            }
+            if (!line.hasPrice()) {
+                extra.append(" (").append(nf.format(line.amount().amount())).append(' ').append(line.amount().asset())
+                        .append(": no price)");
+            } else if (line.foreign()) {
+                extra.append(" (").append(nf.format(line.amount().amount())).append(' ').append(line.amount().asset());
+                if (line.rateDate() != null) {
+                    extra.append(" @ ").append(DateUtil.formatDate(line.rateDate()));
+                }
+                extra.append(')');
+            }
+            out.printf(LINE_FORMAT, truncate(line.accountName(), 31), value, currency, extra);
         }
-        out.printf("  %-33s %14s%n", "", "──────────────");
-        out.printf("  %-33s %14s %s%n", totalLabel, nf.format(total), currency);
-        return anyForeign;
     }
 
-    /** @return true when the line is in a currency other than the report currency */
-    private static boolean printFlowLine(PrintWriter out, NumberFormat nf, String currency, String accountName,
-                                         BigDecimal nativeAmount, BigDecimal convertedAmount, String assetSymbol,
-                                         BigDecimal total) {
-        boolean foreign = !currency.equalsIgnoreCase(assetSymbol);
-        String nativePart = foreign ? "  (" + nf.format(nativeAmount) + " " + assetSymbol + ")" : "";
-        out.printf("    %-31s %14s %s %6s%s%n",
-                accountName, nf.format(convertedAmount), currency, share(convertedAmount, total), nativePart);
-        return foreign;
+    private static void printRatesDate(PrintWriter out, List<ReportLine> lines, java.time.LocalDate ratesAsOf) {
+        if (lines.stream().anyMatch(ReportLine::foreign)) {
+            out.println("  Foreign amounts converted with prices as of " + DateUtil.formatDate(ratesAsOf) + ".");
+        }
+    }
+
+    private static void printFooter(PrintWriter out, List<String> notes) {
+        for (String note : notes) {
+            out.println("  ! " + note);
+        }
     }
 
     private static void printIntegritySection(PrintWriter out, String title, DataIntegrityReport.Section section) {
@@ -201,11 +206,8 @@ final class ReportPrinter {
         out.println();
     }
 
-    private static NumberFormat twoDecimals() {
-        NumberFormat nf = NumberFormat.getNumberInstance();
-        nf.setMinimumFractionDigits(2);
-        nf.setMaximumFractionDigits(2);
-        return nf;
+    private static List<ReportLine> concat(List<ReportLine> a, List<ReportLine> b) {
+        return java.util.stream.Stream.concat(a.stream(), b.stream()).toList();
     }
 
     private static String signed(NumberFormat nf, BigDecimal value) {
@@ -217,5 +219,9 @@ final class ReportPrinter {
             return "";
         }
         return amount.multiply(BigDecimal.valueOf(100)).divide(total, 1, RoundingMode.HALF_UP).toPlainString() + "%";
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
     }
 }

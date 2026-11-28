@@ -6,15 +6,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hameed.hameedmoneycomputer.market.Asset;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.time.Instant;
 
 @Entity
-@EntityListeners(AuditingEntityListener.class)
 @Table(name = "accounts")
 @Data
 @NoArgsConstructor
@@ -38,22 +33,27 @@ public class Account {
     private Account parent;
 
     /**
-     * Null for organizational (parent) nodes; non-null only for leaf accounts where balances and
-     * transactions are denominated in this asset.
+     * Null for organizational (folder) nodes; non-null only for leaf accounts, whose balances and transactions are
+     * denominated in this asset.
      */
     @ManyToOne
     @JoinColumn(name = "asset_id")
     private Asset asset;
 
-    @Column(name = "is_internal", nullable = false)
-    private Boolean isInternal = true;
+    /** Set on the accounts HMC uses automatically (one per asset and role); null for everything else. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "system_role", length = 30)
+    private SystemRole systemRole;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    @CreatedDate
-    private Long createdAt;
+    private Instant createdAt;
 
-    @Column(name = "updated_at", nullable = true, insertable = false)
-    @LastModifiedDate
-    private Long updatedAt;
+    /** ASSET and LIABILITY accounts are internal (what you own and owe); the others are external. */
+    public boolean isInternal() {
+        return masterType.isInternal();
+    }
 
+    public boolean isFolder() {
+        return asset == null;
+    }
 }

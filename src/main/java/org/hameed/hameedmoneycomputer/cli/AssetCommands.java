@@ -6,7 +6,7 @@ import org.hameed.hameedmoneycomputer.market.AssetCreateDto;
 import org.hameed.hameedmoneycomputer.market.AssetFilter;
 import org.hameed.hameedmoneycomputer.market.AssetService;
 import org.hameed.hameedmoneycomputer.market.AssetView;
-import org.hameed.hameedmoneycomputer.market.StockExchange;
+import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
@@ -16,8 +16,8 @@ import org.springframework.shell.jline.tui.component.flow.SelectItem;
 
 import java.util.List;
 
-import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
+import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 
 @Configuration
 @RequiredArgsConstructor
@@ -42,86 +42,44 @@ public class AssetCommands {
     }
 
     @Bean
-    public Command fetchAssetData() {
+    public Command addAsset() {
         return Command.builder()
-                .name("asset fetch")
-                .description(ASSET_FETCH_COMMAND_DESCRIPTION)
-                .help(ASSET_FETCH_COMMAND_HELP)
-                .availabilityProvider(availabilityProvider())
-                .exitStatusExceptionMapper(exceptionMapper())
-                .options(CommandOption.with()
-                                .shortName('c')
-                                .longName(CATEGORY_ARG)
-                                .type(String.class)
-                                .required(false)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('e')
-                                .longName(EXCHANGE_ARG)
-                                .type(String.class)
-                                .required(false)
-                                .build())
-                .execute(ctx -> {
-                    String category = argOrOption(ctx, 0, 'c', CATEGORY_ARG);
-                    if (category == null) throw new IllegalArgumentException(ASSET_FETCH_CATEGORY_ARG_ERROR);
-                    AssetCategory assetCategory = AssetCategory.fromString(category);
-
-                    if (assetCategory != AssetCategory.STOCK && assetCategory != AssetCategory.ETF && assetCategory != AssetCategory.MUTUAL_FUND) {
-                        throw new IllegalArgumentException(String.format(ASSET_FETCH_UNSUPPORTED_CATEGORY, category));
-                    }
-                    String exchange = argOrOption(ctx, 1, 'e', EXCHANGE_ARG);
-                    if (exchange == null) throw new IllegalArgumentException(ASSET_FETCH_EXCHANGE_ARG_ERROR);
-                    int count = assetService.syncAssetData(StockExchange.fromString(exchange), assetCategory);
-                    ctx.outputWriter().println("Synced " + count + " " + assetCategory.getCategory() + " instrument(s) from " + exchange.toUpperCase() + ".");
-                });
-    }
-
-    @Bean
-    public Command registerAsset() {
-        return Command.builder()
-                .name("asset register")
-                .description(ASSET_REGISTER_COMMAND_DESCRIPTION)
-                .help(ASSET_REGISTER_COMMAND_HELP)
-                .options(CommandOption.with()
-                                .shortName('n')
-                                .longName(NAME_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('s')
-                                .longName(SYMBOL_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('c')
-                                .longName(CATEGORY_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build())
+                .name("asset add")
+                .description(ASSET_ADD_COMMAND_DESCRIPTION)
+                .help(ASSET_ADD_COMMAND_HELP)
+                .options(option('n', NAME_ARG), option('s', SYMBOL_ARG), option('c', CATEGORY_ARG), option('u', CURRENCY_ARG))
                 .exitStatusExceptionMapper(exceptionMapper())
                 .availabilityProvider(availabilityProvider())
                 .execute(ctx -> {
                     String assetName = argOrOption(ctx, 0, 'n', NAME_ARG);
-                    if (assetName == null) throw new IllegalArgumentException(ASSET_REGISTER_NAME_ARG_ERROR);
+                    if (assetName == null) throw new ValidationException(ASSET_ADD_NAME_ARG_ERROR);
                     String symbol = argOrOption(ctx, 1, 's', SYMBOL_ARG);
-                    if (symbol == null) throw new IllegalArgumentException(ASSET_REGISTER_SYMBOL_ARG_ERROR);
+                    if (symbol == null) throw new ValidationException(ASSET_ADD_SYMBOL_ARG_ERROR);
                     String categoryArg = getOptionOrDefault(ctx, 'c', CATEGORY_ARG, null);
+                    String currency = getOptionOrDefault(ctx, 'u', CURRENCY_ARG, null);
 
                     String assetCategory;
                     if (categoryArg != null) {
                         assetCategory = categoryArg;
                     } else {
-                        ComponentFlow.ComponentFlowResult assetCategoryResult = componentFlowBuilder.clone().reset()
+                        var context = componentFlowBuilder.clone().reset()
                                 .withSingleItemSelector("assetCategory")
                                 .name("Asset Category: ")
                                 .selectItems(List.of(AssetCategory.values()).stream()
                                         .map(cat -> SelectItem.of(cat.getCategory(), cat.getCategory()))
-                                        .toList()).and().build().run();
-                        assetCategory = assetCategoryResult.getContext().get("assetCategory", String.class);
+                                        .toList()).and().build().run().getContext();
+                        if (!context.containsKey("assetCategory")) {   // no terminal to ask on
+                            throw new ValidationException(ASSET_ADD_CATEGORY_ARG_ERROR);
+                        }
+                        assetCategory = context.get("assetCategory", String.class);
                     }
-                    assetService.createAsset(new AssetCreateDto(assetName, symbol, AssetCategory.fromString(assetCategory)));
+                    AssetView asset = assetService.createAsset(
+                            new AssetCreateDto(assetName, symbol, AssetCategory.fromString(assetCategory), currency));
+                    ctx.outputWriter().println("Added " + describe(asset) + ".");
+                    if (asset.currency() != null) {
+                        ctx.outputWriter().println("Give it prices with `price set " + asset.symbol() + " "
+                                + asset.currency() + " <price>` or `price import <file>`.");
+                    }
                 });
     }
 
@@ -134,8 +92,9 @@ public class AssetCommands {
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    List<AssetView> assets = assetService.getAllAssets();
-                    assets.forEach(asset -> ctx.outputWriter().println(asset.name() + " (ID: " + asset.id() + ") - Symbol: " + asset.symbol() + " - Category: " + asset.category()));
+                    assetService.getAllAssets().forEach(asset ->
+                            ctx.outputWriter().println(asset.name() + " (ID: " + asset.id() + ") - Symbol: " + asset.symbol()
+                                    + " - Category: " + asset.category() + pricing(asset)));
                 });
     }
 
@@ -148,12 +107,7 @@ public class AssetCommands {
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .options(
-                        CommandOption.with()
-                                .shortName('c')
-                                .longName(CATEGORY_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
+                        option('c', CATEGORY_ARG),
                         CommandOption.with()
                                 .longName(TRADABLE_ARG)
                                 .required(false)
@@ -183,21 +137,37 @@ public class AssetCommands {
                         return;
                     }
 
-                    ctx.outputWriter().printf("%-4s | %-35s | %-10s | %-12s | %s%n", "ID", "Name", "Symbol", "Category", "Tradable");
+                    ctx.outputWriter().printf("%-4s | %-35s | %-10s | %-12s | %s%n", "ID", "Name", "Symbol", "Category", "Priced in");
                     ctx.outputWriter().printf("%-4s-|-%35s-|-%10s-|-%12s-|-%s%n",
-                            "----", "-----------------------------------", "----------", "------------", "--------");
+                            "----", "-----------------------------------", "----------", "------------", "---------");
                     for (AssetView asset : results) {
                         ctx.outputWriter().printf("%-4d | %-35s | %-10s | %-12s | %s%n",
                                 asset.id(),
                                 truncate(asset.name(), 35),
                                 asset.symbol(),
                                 asset.category().getCategory(),
-                                asset.tradable());
+                                asset.currency() == null ? "—" : asset.currency());
                     }
                 });
     }
 
+    private static String describe(AssetView asset) {
+        return asset.name() + " as " + asset.symbol() + " (" + asset.category().getCategory() + pricing(asset) + ")";
+    }
+
+    private static String pricing(AssetView asset) {
+        return asset.currency() == null ? "" : ", priced in " + asset.currency();
+    }
+
     private static String truncate(String s, int max) {
         return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+
+    private static CommandOption option(char shortName, String longName) {
+        var builder = CommandOption.with().longName(longName).required(false).type(String.class);
+        if (shortName != 0) {
+            builder = builder.shortName(shortName);
+        }
+        return builder.build();
     }
 }

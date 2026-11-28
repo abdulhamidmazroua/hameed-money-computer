@@ -30,17 +30,16 @@ public final class CommandsUtil {
                      \033[2m\u2022\033[0m \033[37msetup --currency <CUR>\033[0m   \u2014  any ISO 4217 code; creates starter accounts in it
                      Every ISO 4217 currency is preloaded. Run  \033[37maccount list\033[0m  to see the tree.
                 
-                  \033[32m1.\033[0m \033[37mAssets\033[0m  \u2014  define what you can hold (currencies, stocks, crypto, ...)
-                     \033[2m\u2022\033[0m \033[37mcat-list\033[0m                \u2014  see available categories (CASH, STOCK, ETF, ...)
-                     \033[2m\u2022\033[0m \033[37masset fetch stock <EXCHANGE>\033[0m  \u2014  fetch securities from an exchange
-                     \033[2m\u2022\033[0m \033[37masset register\033[0m           \u2014  manually register what cannot be fetched
-                     \033[2m\u2022\033[0m \033[37masset list\033[0m              \u2014  list all registered assets
+                  \033[32m1.\033[0m \033[37mAssets\033[0m  \u2014  what you can hold (currencies are preloaded)
+                     \033[2m\u2022\033[0m \033[37masset add "Apple Inc." AAPL --category stock --currency USD\033[0m
+                     \033[90m        a stock, ETF, fund, crypto, commodity or property, priced in a currency\033[0m
+                     \033[2m\u2022\033[0m \033[37masset find --category stock\033[0m  \u2014  list your assets
                 
-                  \033[32m2.\033[0m \033[37mMarket quotes\033[0m  \u2014  prices that feed into net worth calculations
-                     \033[2m\u2022\033[0m \033[37mquote fetch AAPL USD\033[0m   \u2014  fetch a live quote from Yahoo Finance
-                     \033[2m\u2022\033[0m \033[37mquote refresh\033[0m        \u2014  update every stored pair (failures reported, not fatal)
-                     \033[2m\u2022\033[0m \033[37mquote set <BASE> <CUR> --price 1.25\033[0m  \u2014  set a quote manually
-                     \033[2m\u2022\033[0m \033[37mquote list\033[0m             \u2014  see all stored quotes
+                  \033[32m2.\033[0m \033[37mPrices\033[0m  \u2014  you set or import them; only currency rates are fetched
+                     \033[2m\u2022\033[0m \033[37mprice set <ASSET> <CUR> 1.25 [--date <d>]\033[0m  \u2014  a price by hand
+                     \033[2m\u2022\033[0m \033[37mprice import prices.csv\033[0m  \u2014  many at once (date,asset,currency,price)
+                     \033[2m\u2022\033[0m \033[37mprice list\033[0m  \u2014  newest price of everything you hold, and what has none
+                     \033[2m\u2022\033[0m \033[37mmarket sync\033[0m  \u2014  fetch missing currency rates (reports do it too)
                 
                   \033[32m3.\033[0m \033[37mAccounts\033[0m  \u2014  build the tree (folders \u2192 leaf accounts with assets)
                      \033[2m\u2022\033[0m \033[37maccount create\033[0m           \u2014  interactive: pick type, asset, parent
@@ -50,7 +49,9 @@ public final class CommandsUtil {
                      \033[2m\u2022\033[0m \033[37maccount delete <id>\033[0m      \u2014  remove an account
                 
                   \033[32m4.\033[0m \033[37mTransactions\033[0m  \u2014  record money movement between accounts
-                     \033[2m\u2022\033[0m \033[37mtransaction add --from <id> --to <id> --amount 50 --desc "Lunch"\033[0m
+                     \033[2m\u2022\033[0m \033[37mtransaction add <from> <to> 50 -D "Lunch" [--fee 1.5]\033[0m
+                     \033[90m        the kind (income, expense, transfer, exchange) follows from the accounts\033[0m
+                     \033[2m\u2022\033[0m \033[37mtransaction reverse <id>\033[0m  \u2014  cancel a transaction (posted ones are never edited)
                      \033[2m\u2022\033[0m \033[37mconvert /path/to/statement.pdf\033[0m  \u2014  convert PDF/image/XLS to CSV
                      \033[2m\u2022\033[0m \033[37msource add --name "My Bank" --code MYBANK --file data.csv\033[0m  \u2014  register source
                      \033[2m\u2022\033[0m \033[37mingest parse --source MYBANK --file-path data.csv\033[0m  \u2014  parse + auto-classify (rules/LLM)
@@ -60,15 +61,15 @@ public final class CommandsUtil {
                      \033[2m\u2022\033[0m \033[37mtransaction list\033[0m         \u2014  view all transactions
                 
                   \033[32m5.\033[0m \033[37mReports & Audit\033[0m  \u2014  understand your financial picture
-                     \033[2m\u2022\033[0m \033[37mreport nw [<CUR>]\033[0m       \u2014  net worth statement (default: base currency)
+                     \033[2m\u2022\033[0m \033[37mreport nw [<CUR>] [--date <d>]\033[0m  \u2014  net worth on a day (default: today, base currency)
                      \033[2m\u2022\033[0m \033[37mreport income last-month\033[0m \u2014  net income by source (default: this month)
                      \033[2m\u2022\033[0m \033[37mreport data-integrity\033[0m   \u2014  check ledger integrity (debits vs credits)
                      \033[2m\u2022\033[0m \033[37maudit account <id>\033[0m      \u2014  verify a specific account's balance
                      \033[2m\u2022\033[0m \033[37maudit trail\033[0m             \u2014  full ledger audit
                 
                   \033[32m6.\033[0m \033[37mAdjustments\033[0m  \u2014  correct opening balances & reconcile
-                     \033[2m\u2022\033[0m \033[37mhmc init --account "<CUR>:Wallet" --balance 5000\033[0m
-                     \033[2m\u2022\033[0m \033[37mhmc reconcile --account "<CUR>:Wallet" --actual 4990\033[0m
+                     \033[2m\u2022\033[0m \033[37mhmc init --account "<CUR>:Wallet" --balance 5000 [--date <d>]\033[0m
+                     \033[2m\u2022\033[0m \033[37mhmc reconcile --account "<CUR>:Wallet" --actual 4990 [--date <d>]\033[0m
                 
                   \033[33mTip:\033[0m account names are auto-prefixed with their asset symbol.
                        Type  \033[37mhelp\033[0m  for all commands,  \033[37mhelp <command>\033[0m  for details.
@@ -101,8 +102,11 @@ public final class CommandsUtil {
               {
                 "baseCurrency": "<CUR>",
                 "timezone": "<Area>/<City>",
-                "marketDataProvider": "eodhd",
-                "eodhd": { "apiKey": "YOUR_EODHD_API_KEY" },
+                "market": {
+                  "offline": false,
+                  "fx": "frankfurter",
+                  "staleAfterDays": 31
+                },
                 "llm": {
                   "provider": "ollama",
                   "model": "llama3",
@@ -112,8 +116,11 @@ public final class CommandsUtil {
                 }
               }
 
-            \033[37mbaseCurrency\033[0m is written by \033[37msetup\033[0m and is the default for reports.
-            \033[37mtimezone\033[0m is optional (an IANA zone id); without it HMC uses the system timezone.
+            \033[37mbaseCurrency\033[0m is written by \033[37msetup\033[0m; it is the default for reports and the pivot
+            for currency rates. \033[37mtimezone\033[0m is optional (an IANA zone id); without it HMC uses the
+            system timezone. \033[37mmarket.fx\033[0m picks the source of currency rates (public, no API key),
+            the only data HMC fetches. \033[37mstaleAfterDays\033[0m: reports flag older prices.
+            \033[37m"offline": true\033[0m stops fetching, leaving stored prices.
 
             LLM Providers:
               Provider    Default Model         baseUrl (used as-is, model embedded in URL)
@@ -136,17 +143,20 @@ public final class CommandsUtil {
               Category    Purpose
               \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500    \u2500\u2500\u2500\u2500\u2500\u2500\u2500
               CASH        Fiat currencies (ISO 4217 codes)
-              STOCK       Equities and index funds
+              STOCK       Equities
               ETF         Exchange-traded funds
+              FUND        Mutual funds
               CRYPTO      Cryptocurrencies
-              METAL       Precious metals
-              COMMODITY   Other commodities
+              COMMODITY   Commodities and precious metals
+              PROPERTY    Real estate and other physical holdings
+
+            Every asset other than a currency is priced in a currency of its own (a NYSE stock
+            in USD, for example). Nothing is looked up: an asset is what you describe.
 
             Commands:
               \033[37mcat-list\033[0m              \u2014  list all available categories
-              \033[37masset register\033[0m        \u2014  register a new asset manually
-              \033[37masset fetch\033[0m           \u2014  bulk-fetch instruments from a market data provider
-              \033[37masset list\033[0m            \u2014  list all registered assets
+              \033[37masset add\033[0m             \u2014  add an asset (--category, --currency)
+              \033[37masset list\033[0m            \u2014  list all your assets
 
             On first launch, the system seeds every active ISO 4217 currency automatically
             (list them with \033[37masset find --category cash\033[0m). Then run \033[37msetup --currency <CUR>\033[0m
@@ -196,22 +206,28 @@ public final class CommandsUtil {
             you owe money. An expense with a positive balance means you have spent money.
 
 
-            \033[33mMARKET QUOTES & MULTI-CURRENCY\033[0m
-            Quotes are stored exchange rates or security prices. The system uses a
-            \033[37mgraph traversal\033[0m oracle to convert between any two assets:
+            \033[33mPRICES & MULTI-CURRENCY\033[0m
+            Every asset is priced in a currency, and every currency in the base currency.
+            A price comes from:
 
-              \033[2m\u2022\033[0m \033[37mNodes\033[0m are assets (currencies, stocks, ...)
-              \033[2m\u2022\033[0m \033[37mEdges\033[0m are market_quote records (directed prices)
-              \033[2m\u2022\033[0m \033[37mIdentity\033[0m: an asset converts to itself at 1:1
-              \033[2m\u2022\033[0m \033[37mInverse\033[0m: if A\u2192B = r, then B\u2192A = 1/r
-              \033[2m\u2022\033[0m BFS finds the shortest conversion path
+              \033[2m\u2022\033[0m you: \033[37mprice set\033[0m, or \033[37mprice import\033[0m for a file (e.g. from a statement)
+              \033[2m\u2022\033[0m currency rates: the only data HMC fetches (Frankfurter)
+
+            The newest price wins; on the same day a price you set or import beats a fetched
+            one. Transactions never set prices. \033[37mmarket sync\033[0m fetches the missing days of each currency
+            in use; it is safe to repeat, and reports run it on their own.
+
+            Conversions use the latest price \033[37mon or before\033[0m the report date, along a fixed route:
+            asset \u2192 its currency \u2192 base currency \u2192 target. Reports show the price date of
+            foreign lines and mark prices older than \033[37mmarket.staleAfterDays\033[0m with \033[37m*\033[0m. A line without
+            any price is shown as n/a and left out of the totals, with a note saying which is missing.
 
             Commands:
-              \033[37mquote fetch <BASE> <CUR>\033[0m \u2014  auto-fetch from Yahoo Finance
-              \033[37mquote refresh\033[0m       \u2014  update all stored pairs
-              \033[37mquote set <BASE> <CUR> --price 1.25\033[0m  \u2014  manual quote
-              \033[37mquote get <BASE> <CUR>\033[0m   \u2014  view stored quotes
-              \033[37mquote list\033[0m             \u2014  latest quote for every pair
+              \033[37mprice set <ASSET> <CUR> <price>\033[0m     \u2014  a price by hand (--date, default today)
+              \033[37mprice import <file>\033[0m                 \u2014  prices from a CSV: date,asset,currency,price
+              \033[37mprice get <ASSET> <CUR>\033[0m             \u2014  value on a day (--date)
+              \033[37mprice list\033[0m                          \u2014  newest price of everything you hold
+              \033[37mmarket sync\033[0m                         \u2014  fetch missing currency rates
 
 
             \033[33mTHE INGESTION PIPELINE\033[0m
@@ -327,15 +343,23 @@ public final class CommandsUtil {
             \033[33mDIRECT TRANSACTIONS\033[0m
             For one-off entries that are not from an import:
 
-              \033[2m$\033[0m hmc transaction add -F 2 -T 5 -a 50.00 --desc "Lunch at KFC"
-              \033[2m$\033[0m hmc transaction list
+              \033[2m$\033[0m hmc transaction add -F 2 -T 5 -a 50.00 -D "Lunch"
+              \033[2m$\033[0m hmc transaction add <CUR>:Bank USD:Broker -f 5000 -t 100 -D "Exchange" --fee 25
+              \033[2m$\033[0m hmc transaction list --kind expense
+              \033[2m$\033[0m hmc transaction reverse 42
               \033[2m$\033[0m hmc transaction report
 
-            This bypasses the entire ingestion pipeline and writes directly to the ledger.
+            Each transaction has a \033[37mkind\033[0m derived from its accounts: income, expense, transfer
+            (same asset), exchange (different assets) or adjustment (system). Both sides must be
+            equal when the asset is the same. A \033[37mfee\033[0m is its own expense transaction, linked to
+            the main one and paid by the asset/liability side (default account: <CUR>:Fees).
+            Posted transactions are never edited: \033[37mtransaction reverse\033[0m books the mirror image on
+            the original date (fees included), then you record the correct one.
 
 
             \033[33mREPORTS & AUDIT\033[0m
-              \033[37mreport nw [<CUR>]\033[0m       \u2014  net worth (balance sheet; default: base currency)
+              \033[37mreport nw [<CUR>] [--date <d>]\033[0m
+                                      \u2014  net worth on a day (default: today, base currency)
               \033[37mreport income [<cur>] [<period>]\033[0m
                                       \u2014  net income by source; periods: this-month (default),
                                          last-month, this-year, last-year, all; or -s/-e dates
@@ -345,10 +369,11 @@ public final class CommandsUtil {
 
 
             \033[33mADJUSTMENTS\033[0m
-              \033[37mhmc init\033[0m               \u2014  post an opening balance to a new account
-              \033[37mhmc reconcile\033[0m          \u2014  fix a discrepancy between computed and actual balance
+              \033[37mhmc init\033[0m               \u2014  post an opening balance (--date, default today)
+              \033[37mhmc reconcile\033[0m          \u2014  bring the balance on a day to the actual amount (--date)
 
-            Both create SYSTEM transactions that are excluded from net worth reports.
+            Both post adjustments against the asset's SYSTEM accounts. They count in net worth,
+            but never as income or expenses.
 
 
             \033[33mBACKUP\033[0m
@@ -437,6 +462,19 @@ public final class CommandsUtil {
         } catch (NumberFormatException e) {
             throw new ValidationException("Invalid " + label + " '" + raw.trim() + "'. Expected a number such as 1250.50");
         }
+    }
+
+    /** A date typed by the user, or null when none was given. */
+    public static java.time.LocalDate optionalDate(String raw) {
+        return raw == null || raw.isBlank() ? null : org.hameed.hameedmoneycomputer.shared.DateUtil.parseUserDate(raw);
+    }
+
+    /** Two decimals with grouping, for report-style output. */
+    public static java.text.NumberFormat twoDecimals() {
+        java.text.NumberFormat nf = java.text.NumberFormat.getNumberInstance();
+        nf.setMinimumFractionDigits(2);
+        nf.setMaximumFractionDigits(2);
+        return nf;
     }
 
     public static long parseId(String raw, String label) {

@@ -24,5 +24,6 @@ public interface AccountStore {
 
     boolean hasChildren(long accountId);
 
-    boolean existsByAssetAndType(long assetId, AccountType type);
+    /** The account with {@code role} for the asset, if it was created. */
+    Optional<Account> findBySystemRole(long assetId, SystemRole role);
 }

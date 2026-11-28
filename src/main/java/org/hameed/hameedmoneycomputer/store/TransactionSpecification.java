@@ -2,8 +2,7 @@ package org.hameed.hameedmoneycomputer.store;
 
 import org.hameed.hameedmoneycomputer.ledger.Transaction;
 import org.hameed.hameedmoneycomputer.ledger.TransactionFilter;
-import org.hameed.hameedmoneycomputer.ledger.TransactionType;
-import org.hameed.hameedmoneycomputer.shared.DateUtil;
+import org.hameed.hameedmoneycomputer.ledger.TransactionKind;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -16,7 +15,7 @@ final class TransactionSpecification {
     }
 
     static Specification<Transaction> matching(TransactionFilter filter) {
-        return Specification.where(hasType(filter.type()))
+        return Specification.where(hasKind(filter.kind()))
                 .and(hasAccountId("fromAccount", filter.fromAccountId()))
                 .and(hasAccountId("toAccount", filter.toAccountId()))
                 .and(onOrAfter(filter.dateFrom()))
@@ -26,8 +25,8 @@ final class TransactionSpecification {
                 .and(involvesAccount(filter.involvedAccountId()));
     }
 
-    private static Specification<Transaction> hasType(TransactionType type) {
-        return (root, query, cb) -> type == null ? null : cb.equal(root.get("type"), type);
+    private static Specification<Transaction> hasKind(TransactionKind kind) {
+        return (root, query, cb) -> kind == null ? null : cb.equal(root.get("kind"), kind);
     }
 
     private static Specification<Transaction> hasAccountId(String side, Long accountId) {
@@ -36,12 +35,12 @@ final class TransactionSpecification {
 
     private static Specification<Transaction> onOrAfter(LocalDate date) {
         return (root, query, cb) -> date == null ? null
-                : cb.greaterThanOrEqualTo(root.get("transactionDate"), DateUtil.startOfDayMillis(date));
+                : cb.greaterThanOrEqualTo(root.get("bookingDate"), date);
     }
 
     private static Specification<Transaction> onOrBefore(LocalDate date) {
         return (root, query, cb) -> date == null ? null
-                : cb.lessThan(root.get("transactionDate"), DateUtil.startOfDayMillis(date.plusDays(1)));
+                : cb.lessThanOrEqualTo(root.get("bookingDate"), date);
     }
 
     private static Specification<Transaction> hasDescriptionContaining(String description) {

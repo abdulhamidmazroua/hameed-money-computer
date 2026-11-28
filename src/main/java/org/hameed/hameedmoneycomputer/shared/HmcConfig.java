@@ -17,7 +17,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * User configuration in {@code config.json}: base currency, timezone, provider selection and API keys.
+ * User configuration in {@code config.json}: base currency, timezone, market data settings and the LLM.
  * Nothing here has a regional default: the base currency is chosen at {@code setup} and the timezone
  * falls back to the system timezone.
  */
@@ -44,7 +44,7 @@ public class HmcConfig {
             write(ConfigData.DEFAULT);
             log.info("Created default config at {}", configPath);
         }
-        timezone().ifPresent(DateUtil::useZone);
+        timezone(); // fail fast on an invalid zone id
     }
 
     /** The ledger's base currency (ISO 4217 code), chosen at {@code setup}. Empty until then. */
@@ -60,7 +60,7 @@ public class HmcConfig {
 
     public synchronized void setBaseCurrency(String currency) {
         ConfigData d = data();
-        write(new ConfigData(currency, d.timezone, d.marketDataProvider, d.eodhd, d.twelveData, d.llm));
+        write(new ConfigData(currency, d.timezone, d.market, d.llm));
     }
 
     /** IANA timezone from {@code "timezone"} in config.json; empty means the system timezone. */
@@ -77,29 +77,25 @@ public class HmcConfig {
         }
     }
 
-    public String getMarketDataProvider() {
-        String p = data().marketDataProvider;
-        return p != null ? p : "eodhd";
+    /** Market data settings; missing values take the defaults of {@link MarketConfig#DEFAULT}. */
+    public MarketConfig market() {
+        MarketConfig m = data().market;
+        if (m == null) {
+            return MarketConfig.DEFAULT;
+        }
+        Integer stale = m.staleAfterDays();
+        if (stale != null && stale < 0) {
+            throw new ValidationException("Invalid \"market.staleAfterDays\" " + stale + " in " + configPath
+                    + ". Use 0 or more days, or remove it for the default (" + MarketConfig.DEFAULT.staleAfterDays() + ").");
+        }
+        return new MarketConfig(
+                Boolean.TRUE.equals(m.offline()),
+                blankToDefault(m.fx(), MarketConfig.DEFAULT.fx()),
+                stale != null ? stale : MarketConfig.DEFAULT.staleAfterDays());
     }
 
-    public String requireEodhdApiKey() {
-        var e = data().eodhd;
-        if (e == null || e.apiKey == null || e.apiKey.isBlank()) {
-            throw new BusinessRuleException(
-                    "EODHD API key not found. Add \"eodhd\": { \"apiKey\": \"YOUR_KEY\" } to " + configPath
-            );
-        }
-        return e.apiKey;
-    }
-
-    public String requireTwelveDataApiKey() {
-        var t = data().twelveData;
-        if (t == null || t.apiKey == null || t.apiKey.isBlank()) {
-            throw new BusinessRuleException(
-                    "Twelve Data API key not found. Add \"twelveData\": { \"apiKey\": \"YOUR_KEY\" } to " + configPath
-            );
-        }
-        return t.apiKey;
+    private static String blankToDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim().toLowerCase(Locale.ROOT);
     }
 
     public LlmConfig getLlmConfig() {
@@ -133,6 +129,25 @@ public class HmcConfig {
         }
     }
 
+    /**
+     * @param offline        true: never fetch currency rates; use stored prices only
+     * @param fx             provider of currency rates
+     * @param staleAfterDays reports flag a price older than this many days before the report date
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record MarketConfig(
+            @JsonProperty("offline") Boolean offline,
+            @JsonProperty("fx") String fx,
+            @JsonProperty("staleAfterDays") Integer staleAfterDays
+    ) {
+        /** Prices you record usually come from monthly statements, so a month passes before one counts as stale. */
+        public static final MarketConfig DEFAULT = new MarketConfig(false, "frankfurter", 31);
+
+        public boolean isOffline() {
+            return Boolean.TRUE.equals(offline);
+        }
+    }
+
     public record LlmConfig(
             @JsonProperty("provider") String provider,
             @JsonProperty("model") String model,
@@ -145,14 +160,9 @@ public class HmcConfig {
     private record ConfigData(
             @JsonProperty("baseCurrency") String baseCurrency,
             @JsonProperty("timezone") String timezone,
-            @JsonProperty("marketDataProvider") String marketDataProvider,
-            @JsonProperty("eodhd") EodhdConfig eodhd,
-            @JsonProperty("twelveData") TwelveDataConfig twelveData,
+            @JsonProperty("market") MarketConfig market,
             @JsonProperty("llm") LlmConfig llm
     ) {
-        static final ConfigData DEFAULT = new ConfigData(null, null, "eodhd", new EodhdConfig(""), new TwelveDataConfig(""), null);
-
-        private record EodhdConfig(@JsonProperty("apiKey") String apiKey) {}
-        private record TwelveDataConfig(@JsonProperty("apiKey") String apiKey) {}
+        static final ConfigData DEFAULT = new ConfigData(null, null, MarketConfig.DEFAULT, null);
     }
 }

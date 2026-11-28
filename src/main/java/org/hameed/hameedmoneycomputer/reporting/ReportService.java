@@ -4,31 +4,39 @@ import lombok.RequiredArgsConstructor;
 import org.hameed.hameedmoneycomputer.ledger.Account;
 import org.hameed.hameedmoneycomputer.ledger.AccountStore;
 import org.hameed.hameedmoneycomputer.ledger.AccountType;
+import org.hameed.hameedmoneycomputer.ledger.SystemRole;
 import org.hameed.hameedmoneycomputer.ledger.Transaction;
+import org.hameed.hameedmoneycomputer.ledger.TransactionKind;
 import org.hameed.hameedmoneycomputer.ledger.TransactionStore;
 import org.hameed.hameedmoneycomputer.market.Asset;
 import org.hameed.hameedmoneycomputer.market.AssetCategory;
 import org.hameed.hameedmoneycomputer.market.AssetStore;
 import org.hameed.hameedmoneycomputer.market.FinancialOracle;
-import org.hameed.hameedmoneycomputer.market.MarketQuoteService;
-import org.hameed.hameedmoneycomputer.shared.DateUtil;
+import org.hameed.hameedmoneycomputer.market.PriceService;
+import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
 import org.hameed.hameedmoneycomputer.shared.HmcConfig;
+import org.hameed.hameedmoneycomputer.shared.Money;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Financial reports. Each takes a report currency (an ISO code); null or blank means the base currency.
- * Amounts in other assets are converted with the latest market quotes.
+ * Amounts in other assets are converted with the stored daily prices of the report's date; stale prices are refreshed
+ * first (unless offline). A line without a price is listed but left out of the totals, with a note saying which
+ * price is missing.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,144 +45,129 @@ public class ReportService {
     private final AccountStore accounts;
     private final TransactionStore transactions;
     private final AssetStore assets;
-    private final MarketQuoteService marketQuoteService;
+    private final PriceService prices;
     private final HmcConfig config;
+    private final Clock clock;
 
-    public NetworthReport generateNetworthReport(String currency) {
-        Asset targetAsset = reportCurrency(currency);
-        FinancialOracle financialOracle = marketQuoteService.getFinancialOracle();
+    /** Net worth on {@code asOf} (null: today). */
+    public NetworthReport generateNetworthReport(String currency, LocalDate asOf) {
+        Asset target = reportCurrency(currency);
+        LocalDate day = asOf != null ? asOf : today();
+        Notes notes = new Notes();
+        prices.refreshIfStale(target.getSymbol()).ifPresent(notes::add);
+        Converter converter = new Converter(prices.oracle(day), target, notes);
 
-        Map<Long, BigDecimal> rateCache = new HashMap<>();
-        List<NetworthReport.NetworthLine> assetLines = new ArrayList<>();
-        List<NetworthReport.NetworthLine> liabilityLines = new ArrayList<>();
-
-        BigDecimal totalAssets = BigDecimal.ZERO;
-        BigDecimal totalLiabilities = BigDecimal.ZERO;
-
+        List<ReportLine> assetLines = new ArrayList<>();
+        List<ReportLine> liabilityLines = new ArrayList<>();
         for (Account account : accounts.findLeaves()) {
-            if (account.getMasterType() != AccountType.ASSET && account.getMasterType() != AccountType.LIABILITY) {
+            AccountType type = account.getMasterType();
+            if (type != AccountType.ASSET && type != AccountType.LIABILITY) {
                 continue;
             }
-
-            BigDecimal balance = transactions.balanceOf(account.getId());
-            BigDecimal converted = balance.multiply(rate(account, targetAsset, financialOracle, rateCache));
-
-            NetworthReport.NetworthLine line = new NetworthReport.NetworthLine(
-                    account.getName(), balance, converted, account.getAsset().getSymbol()
-            );
-
-            if (account.getMasterType() == AccountType.ASSET) {
-                assetLines.add(line);
-                totalAssets = totalAssets.add(converted);
-            } else {
-                liabilityLines.add(line);
-                totalLiabilities = totalLiabilities.add(converted);
-            }
+            Money balance = Money.of(transactions.balanceOf(account, day), account.getAsset().getSymbol());
+            ReportLine line = converter.line(account, balance);
+            (type == AccountType.ASSET ? assetLines : liabilityLines).add(line);
         }
-
-        return new NetworthReport(
-                totalAssets,
-                totalLiabilities,
-                totalAssets.subtract(totalLiabilities),
-                targetAsset.getSymbol(),
-                assetLines,
-                liabilityLines
-        );
-    }
-
-    public DataIntegrityReport generateDataIntegrityReport() {
-        List<Transaction> systemAdjustments = transactions.findSystemAdjustments();
-        BigDecimal totalVolume = transactions.totalVolume();
-
-        Map<String, BigDecimal> openingBreakdown = new HashMap<>();
-        Map<String, BigDecimal> increaseBreakdown = new HashMap<>();
-        Map<String, BigDecimal> decreaseBreakdown = new HashMap<>();
-
-        for (Transaction tx : systemAdjustments) {
-            String fromName = tx.getFromAccount().getName();
-            String toName = tx.getToAccount().getName();
-
-            if (fromName.contains("Opening ")) {
-                String symbol = tx.getToAccount().getAsset().getSymbol();
-                openingBreakdown.merge(symbol, tx.getToAmount(), BigDecimal::add);
-            } else if (fromName.contains("Increase Adjustment")) {
-                String symbol = tx.getToAccount().getAsset().getSymbol();
-                increaseBreakdown.merge(symbol, tx.getToAmount(), BigDecimal::add);
-            }
-
-            if (toName.contains("Decrease Adjustment")) {
-                String symbol = tx.getFromAccount().getAsset().getSymbol();
-                decreaseBreakdown.merge(symbol, tx.getFromAmount(), BigDecimal::add);
-            }
-        }
-
-        DataIntegrityReport.Section openingSection = buildSection(openingBreakdown);
-        DataIntegrityReport.Section increaseSection = buildSection(increaseBreakdown);
-        DataIntegrityReport.Section decreaseSection = buildSection(decreaseBreakdown);
-
-        BigDecimal totalAdjustments = openingSection.total().add(increaseSection.total()).add(decreaseSection.total());
-        BigDecimal health;
-        if (totalVolume.compareTo(BigDecimal.ZERO) == 0) {
-            health = BigDecimal.ONE;
-        } else {
-            health = BigDecimal.ONE.subtract(
-                    totalAdjustments.divide(totalVolume, 4, RoundingMode.HALF_UP)
-            );
-        }
-
-        return new DataIntegrityReport(openingSection, increaseSection, decreaseSection, health);
+        Money totalAssets = total(assetLines, target);
+        Money totalLiabilities = total(liabilityLines, target);
+        return new NetworthReport(target.getSymbol(), day, totalAssets, totalLiabilities,
+                totalAssets.minus(totalLiabilities), assetLines, liabilityLines, notes.list());
     }
 
     public IncomeReport generateIncomeReport(String currency, ReportPeriod period) {
-        Asset targetAsset = reportCurrency(currency);
-        FinancialOracle financialOracle = marketQuoteService.getFinancialOracle();
+        Asset target = reportCurrency(currency);
+        LocalDate ratesDate = period.ratesDate(today());
+        Notes notes = new Notes();
+        prices.refreshIfStale(target.getSymbol()).ifPresent(notes::add);
+        Converter converter = new Converter(prices.oracle(ratesDate), target, notes);
 
-        Map<Long, BigDecimal> rateCache = new HashMap<>();
-        List<CashflowReport.FlowLine> flows = flowLines(AccountType.INCOME, false, period, targetAsset, financialOracle, rateCache);
-
-        List<IncomeReport.IncomeLine> lines = flows.stream()
-                .map(f -> new IncomeReport.IncomeLine(f.accountName(), f.nativeAmount(), f.convertedAmount(), f.assetSymbol()))
-                .toList();
-        return new IncomeReport(sumConverted(flows), targetAsset.getSymbol(), period, lines);
+        List<ReportLine> lines = flowLines(AccountType.INCOME, false, period, converter);
+        return new IncomeReport(target.getSymbol(), period, ratesDate, total(lines, target), lines, notes.list());
     }
 
     public CashflowReport generateCashflowReport(String currency, ReportPeriod period) {
-        Asset targetAsset = reportCurrency(currency);
-        FinancialOracle financialOracle = marketQuoteService.getFinancialOracle();
-        Map<Long, BigDecimal> rateCache = new HashMap<>();
+        Asset target = reportCurrency(currency);
+        LocalDate today = today();
+        LocalDate ratesDate = period.ratesDate(today);
+        Notes notes = new Notes();
+        prices.refreshIfStale(target.getSymbol()).ifPresent(notes::add);
+        Converter periodRates = new Converter(prices.oracle(ratesDate), target, notes);
+        Converter todayRates = ratesDate.equals(today) ? periodRates : new Converter(prices.oracle(today), target, notes);
 
-        List<CashflowReport.FlowLine> incomeLines =
-                flowLines(AccountType.INCOME, false, period, targetAsset, financialOracle, rateCache);
-        List<CashflowReport.FlowLine> expenseLines =
-                flowLines(AccountType.EXPENSE, true, period, targetAsset, financialOracle, rateCache);
+        List<ReportLine> incomeLines = flowLines(AccountType.INCOME, false, period, periodRates);
+        List<ReportLine> expenseLines = flowLines(AccountType.EXPENSE, true, period, periodRates);
 
-        BigDecimal income = sumConverted(incomeLines);
-        BigDecimal expenses = sumConverted(expenseLines);
-        BigDecimal net = income.subtract(expenses);
+        Money income = total(incomeLines, target);
+        Money expenses = total(expenseLines, target);
+        Money net = income.minus(expenses);
         BigDecimal savingsRate = income.signum() > 0
-                ? net.multiply(BigDecimal.valueOf(100)).divide(income, 4, RoundingMode.HALF_UP)
+                ? net.amount().multiply(BigDecimal.valueOf(100)).divide(income.amount(), 4, RoundingMode.HALF_UP)
                 : null;
 
-        LocalDate today = DateUtil.today();
-        LocalDate firstActivity = transactions.firstActivityDate().map(DateUtil::toLocalDate).orElse(null);
+        LocalDate firstActivity = transactions.firstActivityDate().orElse(null);
         BigDecimal months = period.elapsedMonths(firstActivity, today);
-        BigDecimal burn = months.signum() > 0 ? expenses.divide(months, 4, RoundingMode.HALF_UP) : null;
+        Money burn = months.signum() > 0
+                ? Money.of(expenses.amount().divide(months, 4, RoundingMode.HALF_UP), target.getSymbol())
+                : null;
 
-        BigDecimal liquidCash = BigDecimal.ZERO;
+        Money liquidCash = Money.zero(target.getSymbol());
         for (Account account : accounts.findLeaves()) {
-            if (account.getMasterType() != AccountType.ASSET
-                    || account.getAsset().getCategory() != AssetCategory.CASH) {
+            if (account.getMasterType() != AccountType.ASSET || account.getAsset().getCategory() != AssetCategory.CASH) {
                 continue;
             }
-            BigDecimal balance = transactions.balanceOf(account.getId());
-            liquidCash = liquidCash.add(balance.multiply(rate(account, targetAsset, financialOracle, rateCache)));
+            ReportLine line = todayRates.line(account,
+                    Money.of(transactions.balanceOf(account, today), account.getAsset().getSymbol()));
+            if (line.hasPrice()) {
+                liquidCash = liquidCash.plus(line.converted());
+            }
         }
         BigDecimal runway = burn != null && burn.signum() > 0
-                ? liquidCash.max(BigDecimal.ZERO).divide(burn, 4, RoundingMode.HALF_UP)
+                ? liquidCash.amount().max(BigDecimal.ZERO).divide(burn.amount(), 4, RoundingMode.HALF_UP)
                 : null;
 
-        return new CashflowReport(income, expenses, net, savingsRate, months, burn, liquidCash, runway,
-                targetAsset.getSymbol(), period, incomeLines, expenseLines);
+        return new CashflowReport(target.getSymbol(), period, ratesDate, income, expenses, net, savingsRate, months,
+                burn, liquidCash, runway, incomeLines, expenseLines, notes.list());
+    }
+
+    /**
+     * Opening balances and reconciliation adjustments, per asset, against the total volume. A reversed adjustment and
+     * its reversal cancel out and are left out.
+     */
+    public DataIntegrityReport generateDataIntegrityReport() {
+        Map<Long, Long> reversedBy = transactions.reversedBy();
+        Map<String, BigDecimal> opening = new HashMap<>();
+        Map<String, BigDecimal> increase = new HashMap<>();
+        Map<String, BigDecimal> decrease = new HashMap<>();
+
+        for (Transaction tx : transactions.findByKind(TransactionKind.ADJUSTMENT)) {
+            if (tx.getReversalOfId() != null || reversedBy.containsKey(tx.getId())) {
+                continue;
+            }
+            Account system = tx.getFromAccount().getMasterType() == AccountType.SYSTEM ? tx.getFromAccount() : tx.getToAccount();
+            SystemRole role = system.getSystemRole();
+            if (role == null) {
+                continue;
+            }
+            String symbol = system.getAsset().getSymbol();
+            BigDecimal amount = tx.getFromAmount();
+            switch (role) {
+                case OPENING_BALANCE -> opening.merge(symbol, amount, BigDecimal::add);
+                case BALANCE_INCREASE -> increase.merge(symbol, amount, BigDecimal::add);
+                case BALANCE_DECREASE -> decrease.merge(symbol, amount, BigDecimal::add);
+                case FEES -> { }
+            }
+        }
+
+        DataIntegrityReport.Section openingSection = section(opening);
+        DataIntegrityReport.Section increaseSection = section(increase);
+        DataIntegrityReport.Section decreaseSection = section(decrease);
+
+        BigDecimal totalVolume = transactions.totalVolume();
+        BigDecimal adjustments = openingSection.total().add(increaseSection.total()).add(decreaseSection.total());
+        BigDecimal health = totalVolume.signum() == 0
+                ? BigDecimal.ONE
+                : BigDecimal.ONE.subtract(adjustments.divide(totalVolume, 4, RoundingMode.HALF_UP));
+        return new DataIntegrityReport(openingSection, increaseSection, decreaseSection, health);
     }
 
     /** The CASH asset for {@code currency}, or for the base currency when none is given. */
@@ -186,43 +179,77 @@ public class ReportService {
     }
 
     /**
-     * Net flow per leaf account of {@code type} in the period, converted to the target asset and sorted largest first.
+     * Net flow per leaf account of {@code type} in the period, converted and sorted largest first.
      * INCOME flows are Σfrom − Σto; with {@code negate} the sign flips to Σto − Σfrom, the EXPENSE balance rule.
      */
-    private List<CashflowReport.FlowLine> flowLines(AccountType type, boolean negate, ReportPeriod period,
-                                                    Asset targetAsset, FinancialOracle oracle,
-                                                    Map<Long, BigDecimal> rateCache) {
-        List<CashflowReport.FlowLine> lines = new ArrayList<>();
-        for (TransactionStore.AccountFlow flow : transactions.netOutflowByAccountType(
-                type, period.startMillis(), period.endExclusiveMillis())) {
-            Account account = flow.account();
+    private List<ReportLine> flowLines(AccountType type, boolean negate, ReportPeriod period, Converter converter) {
+        List<ReportLine> lines = new ArrayList<>();
+        for (TransactionStore.AccountFlow flow : transactions.netOutflowByAccountType(type, period.start(), period.end())) {
             BigDecimal net = negate ? flow.netOutflow().negate() : flow.netOutflow();
-            if (net.signum() == 0) {
-                continue;
+            if (net.signum() != 0) {
+                lines.add(converter.line(flow.account(), Money.of(net, flow.account().getAsset().getSymbol())));
             }
-            BigDecimal converted = net.multiply(rate(account, targetAsset, oracle, rateCache));
-            lines.add(new CashflowReport.FlowLine(account.getName(), net, converted, account.getAsset().getSymbol()));
         }
-        lines.sort(Comparator.comparing(CashflowReport.FlowLine::convertedAmount).reversed());
+        lines.sort(Comparator.comparing((ReportLine l) -> l.hasPrice() ? l.converted().amount() : BigDecimal.ZERO).reversed());
         return lines;
     }
 
-    private static BigDecimal rate(Account account, Asset targetAsset, FinancialOracle oracle,
-                                   Map<Long, BigDecimal> rateCache) {
-        return rateCache.computeIfAbsent(account.getAsset().getId(), key -> oracle.getRate(key, targetAsset.getId()));
+    private static Money total(List<ReportLine> lines, Asset target) {
+        Money total = Money.zero(target.getSymbol());
+        for (ReportLine line : lines) {
+            if (line.hasPrice()) {
+                total = total.plus(line.converted());
+            }
+        }
+        return total;
     }
 
-    private static BigDecimal sumConverted(List<CashflowReport.FlowLine> lines) {
-        return lines.stream().map(CashflowReport.FlowLine::convertedAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    private DataIntegrityReport.Section buildSection(Map<String, BigDecimal> breakdown) {
-        int count = breakdown.size();
+    private static DataIntegrityReport.Section section(Map<String, BigDecimal> breakdown) {
         BigDecimal total = breakdown.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         List<DataIntegrityReport.AssetLine> lines = breakdown.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .map(e -> new DataIntegrityReport.AssetLine(e.getKey(), e.getValue()))
                 .toList();
-        return new DataIntegrityReport.Section(count, total, lines);
+        return new DataIntegrityReport.Section(breakdown.size(), total, lines);
+    }
+
+    private LocalDate today() {
+        return LocalDate.now(clock);
+    }
+
+    /** Converts report lines into the target currency, noting each missing price once, and stale prices. */
+    private record Converter(FinancialOracle oracle, Asset target, Notes notes) {
+
+        ReportLine line(Account account, Money amount) {
+            if (amount.isZero()) {
+                return new ReportLine(account.getName(), amount, Money.zero(target.getSymbol()), null, false);
+            }
+            try {
+                FinancialOracle.Rate rate = oracle.rate(account.getAsset(), target);
+                boolean stale = oracle.isStale(rate);
+                if (stale) {
+                    notes.add("Prices marked * are more than " + oracle.staleAfterDays() + " days older than the report "
+                            + "date. Update them with `price set` or `price import`.");
+                }
+                return new ReportLine(account.getName(), amount, amount.convert(rate.value(), target.getSymbol()),
+                        rate.date(), stale);
+            } catch (BusinessRuleException e) {
+                notes.add(e.getMessage());
+                return new ReportLine(account.getName(), amount, null, null, false);
+            }
+        }
+    }
+
+    /** Report notes in order, without duplicates. */
+    private static final class Notes {
+        private final Set<String> notes = new LinkedHashSet<>();
+
+        void add(String note) {
+            notes.add(note);
+        }
+
+        List<String> list() {
+            return List.copyOf(notes);
+        }
     }
 }

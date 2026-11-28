@@ -7,14 +7,18 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Map;
 
+/**
+ * One movement between two leaf accounts. {@code fromAmount} is in the from-account's asset and {@code toAmount} in the
+ * to-account's; they are equal unless the assets differ. Posted transactions are never edited: fees are separate
+ * transactions ({@link #feeForId}) and corrections are reversal entries ({@link #reversalOfId}).
+ */
 @Entity
-@EntityListeners(AuditingEntityListener.class)
 @Table(name = "transactions")
 @Data
 @NoArgsConstructor
@@ -29,12 +33,14 @@ public class Transaction {
     @Column(nullable = false, length = 500)
     private String description;
 
+    /** Derived from the two accounts when posted. */
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private TransactionType type;
+    @Column(nullable = false, length = 20)
+    private TransactionKind kind;
 
-    @Column(name = "transaction_date", nullable = false)
-    private Long transactionDate;
+    /** The day the transaction belongs to: a calendar date, no time or zone. */
+    @Column(name = "booking_date", nullable = false)
+    private LocalDate bookingDate;
 
     @ManyToOne
     @JoinColumn(name = "from_account_id", nullable = false)
@@ -50,8 +56,16 @@ public class Transaction {
     @Column(name = "to_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal toAmount;
 
-    @Column(name = "fee_amount", precision = 19, scale = 4)
-    private BigDecimal feeAmount = BigDecimal.ZERO;
+    /**
+     * For a fee: id of the transaction it was charged on. Links between transactions are plain ids, not associations,
+     * so loading one transaction never pulls in a chain of others.
+     */
+    @Column(name = "fee_for_id")
+    private Long feeForId;
+
+    /** For a reversal entry: id of the transaction it cancels (each transaction can be reversed once). */
+    @Column(name = "reversal_of_id", unique = true)
+    private Long reversalOfId;
 
     @Column(name = "external_ref_id", unique = true, length = 255)
     private String externalRefId;
@@ -60,15 +74,10 @@ public class Transaction {
     @JoinColumn(name = "source_system_id", nullable = false)
     private SourceSystem sourceSystem;
 
-    @Column(name = "is_system_adjustment", nullable = false)
-    private Boolean isSystemAdjustment = false;
-
     @Column(columnDefinition = "TEXT")
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, String> metadata;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    @CreatedDate
-    private Long createdAt;
-
+    private Instant createdAt;
 }

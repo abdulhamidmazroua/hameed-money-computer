@@ -1,16 +1,23 @@
 package org.hameed.hameedmoneycomputer.reporting;
 
-import java.math.BigDecimal;
+import org.hameed.hameedmoneycomputer.shared.Money;
+
+import java.time.LocalDate;
 import java.util.List;
 
-/** Balance sheet: every internal leaf account converted to {@code currency}. Net worth = assets − liabilities. */
+/**
+ * Balance sheet on {@code asOf}: every ASSET and LIABILITY leaf converted to {@code currency} with the prices of that
+ * day. Net worth = assets − liabilities. Lines without a price are listed but left out of the totals; {@code notes}
+ * says why.
+ */
 public record NetworthReport(
-        BigDecimal totalAssets,
-        BigDecimal totalLiabilities,
-        BigDecimal netWorth,
         String currency,
-        List<NetworthLine> assetLines,
-        List<NetworthLine> liabilityLines
+        LocalDate asOf,
+        Money totalAssets,
+        Money totalLiabilities,
+        Money netWorth,
+        List<ReportLine> assetLines,
+        List<ReportLine> liabilityLines,
+        List<String> notes
 ) {
-    public record NetworthLine(String accountName, BigDecimal nativeBalance, BigDecimal convertedBalance, String assetSymbol) {}
 }

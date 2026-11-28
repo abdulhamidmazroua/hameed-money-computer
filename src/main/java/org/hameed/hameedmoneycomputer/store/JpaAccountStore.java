@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.hameed.hameedmoneycomputer.ledger.Account;
 import org.hameed.hameedmoneycomputer.ledger.AccountFilter;
 import org.hameed.hameedmoneycomputer.ledger.AccountStore;
-import org.hameed.hameedmoneycomputer.ledger.AccountType;
+import org.hameed.hameedmoneycomputer.ledger.SystemRole;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -57,7 +57,7 @@ class JpaAccountStore implements AccountStore {
     }
 
     @Override
-    public boolean existsByAssetAndType(long assetId, AccountType type) {
-        return repository.existsByAsset_IdAndMasterType(assetId, type);
+    public Optional<Account> findBySystemRole(long assetId, SystemRole role) {
+        return repository.findByAsset_IdAndSystemRole(assetId, role);
     }
 }

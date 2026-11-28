@@ -1,6 +1,5 @@
 package org.hameed.hameedmoneycomputer.reporting;
 
-import org.hameed.hameedmoneycomputer.shared.DateUtil;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.junit.jupiter.api.Test;
 
@@ -49,9 +48,8 @@ class ReportPeriodTest {
         ReportPeriod p = ReportPeriod.resolve("all", null, null, TODAY);
         assertNull(p.start());
         assertNull(p.end());
-        assertEquals(Long.MIN_VALUE, p.startMillis());
-        assertEquals(Long.MAX_VALUE, p.endExclusiveMillis());
         assertEquals("All time", p.describe());
+        assertEquals(TODAY, p.ratesDate(TODAY));
     }
 
     @Test
@@ -76,14 +74,12 @@ class ReportPeriodTest {
         ReportPeriod p = ReportPeriod.resolve(null, null, "31-03-2026", TODAY);
         assertNull(p.start());
         assertEquals(LocalDate.of(2026, 3, 31), p.end());
-        assertEquals(Long.MIN_VALUE, p.startMillis());
     }
 
     @Test
-    void endIsInclusiveWholeDay() {
-        ReportPeriod p = ReportPeriod.resolve(null, "01-03-2026", "31-03-2026", TODAY);
-        long expected = LocalDate.of(2026, 4, 1).atStartOfDay(DateUtil.zone()).toInstant().toEpochMilli();
-        assertEquals(expected, p.endExclusiveMillis());
+    void ratesComeFromThePeriodEndOrTodayWhenItIsNotOver() {
+        assertEquals(LocalDate.of(2026, 3, 31), ReportPeriod.resolve(null, "01-03-2026", "31-03-2026", TODAY).ratesDate(TODAY));
+        assertEquals(TODAY, ReportPeriod.resolve("this-month", null, null, TODAY).ratesDate(TODAY));
     }
 
     @Test

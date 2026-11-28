@@ -13,6 +13,7 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Map;
 
 @Entity
@@ -51,7 +52,7 @@ public class IngestedStagedTransaction {
     private String rawAmount;
 
     @Column(name = "parsed_date")
-    private Long parsedDate;
+    private LocalDate parsedDate;
 
     @Column(name = "parsed_amount", precision = 19, scale = 4)
     private BigDecimal parsedAmount;

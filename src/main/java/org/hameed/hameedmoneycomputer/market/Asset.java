@@ -5,11 +5,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
-import java.util.Map;
-
+/** Anything an account can hold: a currency, a security, a commodity, property. */
 @Entity
 @Table(name = "assets", uniqueConstraints = @UniqueConstraint(columnNames = {"symbol", "category"}))
 @Data
@@ -30,12 +27,22 @@ public class Asset {
 
     @Column(nullable = false, length = 50)
     @Enumerated(EnumType.STRING)
-    private AssetCategory category; // 'STOCK', 'CASH', 'CRYPTO', 'COMMODITY'
+    private AssetCategory category;
 
-    @Column(columnDefinition = "TEXT")
-    @JdbcTypeCode(SqlTypes.JSON)
-    private Map<String, String> metadata;
+    /** The currency this asset is priced in (e.g. USD for a NYSE stock); null for currencies themselves. */
+    @ManyToOne
+    @JoinColumn(name = "currency_id")
+    private Asset currency;
 
     @Column(name = "is_tradable", nullable = false)
-    private Boolean isTradable = true;
+    private Boolean isTradable;
+
+    public boolean isCurrency() {
+        return category == AssetCategory.CASH;
+    }
+
+    /** The currency this asset's prices are in: the asset itself for a currency, {@link #currency} otherwise. */
+    public Asset pricingCurrency() {
+        return isCurrency() ? this : currency;
+    }
 }

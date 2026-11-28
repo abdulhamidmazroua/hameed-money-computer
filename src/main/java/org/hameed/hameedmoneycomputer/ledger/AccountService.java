@@ -3,50 +3,60 @@ package org.hameed.hameedmoneycomputer.ledger;
 import lombok.RequiredArgsConstructor;
 import org.hameed.hameedmoneycomputer.market.Asset;
 import org.hameed.hameedmoneycomputer.market.AssetStore;
+import org.hameed.hameedmoneycomputer.market.AssetUsage;
 import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
+import org.hameed.hameedmoneycomputer.shared.Money;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
  * Accounts and their balances: the account tree, opening balances and reconciliation adjustments.
- * Every leaf asset gets three SYSTEM accounts ({@code <SYMBOL>:Opening Balance}, {@code ...:Balance Increase
- * Adjustment}, {@code ...:Balance Decrease Adjustment}) that act as the counterpart of those adjustments.
+ * Every asset held by a leaf gets three SYSTEM accounts, found by {@link SystemRole} ({@code <SYMBOL>:Opening Balance},
+ * {@code ...:Balance Increase Adjustment}, {@code ...:Balance Decrease Adjustment}), as the counterpart of those
+ * adjustments. Also tells the market which assets are in use, so only their prices are tracked.
  */
 @Service
 @RequiredArgsConstructor
-public class AccountService {
+public class AccountService implements AssetUsage {
 
-    static final String OPENING_BALANCE = "Opening Balance";
-    static final String BALANCE_INCREASE = "Balance Increase Adjustment";
-    static final String BALANCE_DECREASE = "Balance Decrease Adjustment";
-    static final String MANUAL_SOURCE = "MANUAL_ENTRY";
+    private static final Map<SystemRole, String> SYSTEM_ACCOUNT_NAMES = Map.of(
+            SystemRole.OPENING_BALANCE, "Opening Balance",
+            SystemRole.BALANCE_INCREASE, "Balance Increase Adjustment",
+            SystemRole.BALANCE_DECREASE, "Balance Decrease Adjustment");
+    private static final String FEES_ACCOUNT_NAME = "Fees";
 
     private final AccountStore accounts;
     private final TransactionStore transactions;
     private final SourceSystemStore sources;
     private final AssetStore assets;
     private final List<AccountReferences> references;
+    private final Ledger ledger;
+    private final Clock clock;
 
     /** Creates an account. Leaf names are prefixed with their asset symbol, e.g. {@code USD:Wallet}. */
     @Transactional
     public AccountView createAccount(AccountCreateDto newAccount) {
-        return AccountView.from(create(newAccount));
+        return AccountView.from(create(newAccount, null));
     }
 
-    /** Creates an ASSET leaf account and posts its opening balance. */
+    /** Creates an ASSET leaf account and posts its opening balance on {@code date} (null: today). */
     @Transactional
     public AccountView createAccountWithOpeningBalance(String name, Long parentAccountId, String assetSymbol,
-                                                       BigDecimal balance) {
+                                                       BigDecimal balance, LocalDate date) {
         Asset asset = assets.findBySymbol(assetSymbol)
                 .orElseThrow(() -> new NotFoundException("Asset with symbol " + assetSymbol + " not found"));
-        Account account = create(new AccountCreateDto(name, AccountType.ASSET, parentAccountId, asset.getId(), true));
-        postOpeningBalance(account, balance);
+        Account account = create(new AccountCreateDto(name, AccountType.ASSET, parentAccountId, asset.getId()), null);
+        postOpeningBalance(account, balance, date);
         return AccountView.from(account);
     }
 
@@ -68,10 +78,15 @@ public class AccountService {
         return accounts.find(filter).stream().map(AccountView::from).toList();
     }
 
-    /** Current balance in the account's own asset (zero for folders). */
-    public BigDecimal balance(long accountId) {
-        require(accountId);
-        return transactions.balanceOf(accountId);
+    /** Balance today, in the account's own asset. */
+    public Money balance(long accountId) {
+        return balance(accountId, LocalDate.now(clock));
+    }
+
+    /** Balance from transactions booked on or before {@code asOf}, in the account's own asset. */
+    public Money balance(long accountId, LocalDate asOf) {
+        Account account = requireLeaf(accountId, "It has no balance.");
+        return Money.of(transactions.balanceOf(account, asOf), account.getAsset().getSymbol());
     }
 
     @Transactional
@@ -83,7 +98,7 @@ public class AccountService {
             throw new BusinessRuleException("Cannot delete account '" + name + "': it has child accounts. Delete or reassign children first.");
         }
         if (transactions.involvesAccount(id)) {
-            throw new BusinessRuleException("Cannot delete account '" + name + "': it has related transactions. Delete transactions first.");
+            throw new BusinessRuleException("Cannot delete account '" + name + "': it has related transactions. Reverse them instead; posted transactions are kept.");
         }
         if (sources.isAnchoredTo(id)) {
             throw new BusinessRuleException("Cannot delete account '" + name + "': it is anchored to a source system. Delete the source system first.");
@@ -97,42 +112,67 @@ public class AccountService {
         accounts.delete(account);
     }
 
-    /** Posts an opening balance against the asset's {@code Opening Balance} system account. */
+    /** Posts an opening balance on {@code date} (null: today) against the asset's opening-balance system account. */
     @Transactional
-    public void openBalance(long accountId, BigDecimal balance) {
-        postOpeningBalance(requireLeaf(accountId, "Cannot post an opening balance."), balance);
+    public void openBalance(long accountId, BigDecimal balance, LocalDate date) {
+        postOpeningBalance(requireLeaf(accountId, "Cannot post an opening balance."), balance, date);
     }
 
     /**
-     * Brings the balance to {@code actualBalance} with one adjustment against the asset's increase/decrease system
-     * account. Does nothing when the balance already matches.
+     * Brings the balance on {@code date} (null: today) to {@code actualBalance} with one adjustment against the asset's
+     * increase/decrease system account. Does nothing when the balance already matches.
      */
     @Transactional
-    public void reconcile(long accountId, BigDecimal actualBalance) {
+    public void reconcile(long accountId, BigDecimal actualBalance, LocalDate date) {
         Account leaf = requireLeaf(accountId, "Cannot reconcile.");
-        Asset asset = leaf.getAsset();
+        LocalDate day = date != null ? date : LocalDate.now(clock);
 
-        BigDecimal difference = actualBalance.subtract(transactions.balanceOf(leaf.getId()));
+        BigDecimal difference = actualBalance.subtract(transactions.balanceOf(leaf, day));
         if (difference.signum() == 0) {
             return;
         }
-
         boolean increase = difference.signum() > 0;
-        Account adjustment = accounts.findByName(asset.getSymbol() + ":" + (increase ? BALANCE_INCREASE : BALANCE_DECREASE))
-                .orElseThrow(() -> new BusinessRuleException("No " + (increase ? "increase" : "decrease")
-                        + " adjustment SYSTEM account found for asset " + asset.getSymbol()));
-
-        // Money flows into the leaf when the balance should rise (ASSET/EXPENSE) — the opposite for the other types.
-        boolean intoLeaf = increase == increasesOnInflow(leaf);
-        String description = "Balance " + (increase ? "increase" : "decrease") + " adjustment for " + leaf.getName()
-                + " (actual: " + actualBalance + ")";
-        transactions.save(systemTransaction(description,
-                intoLeaf ? adjustment : leaf,
-                intoLeaf ? leaf : adjustment,
-                difference.abs()));
+        Account adjustment = systemAccount(leaf.getAsset(), increase ? SystemRole.BALANCE_INCREASE : SystemRole.BALANCE_DECREASE);
+        post(leaf, adjustment, difference, day, "Balance " + (increase ? "increase" : "decrease")
+                + " adjustment for " + leaf.getName() + " (actual: " + actualBalance.toPlainString() + ")");
     }
 
-    private Account create(AccountCreateDto newAccount) {
+    /** Assets of all non-system leaf accounts, with the date each was first used. */
+    @Override
+    public List<AssetUsage.Use> usedAssets() {
+        Map<Long, Asset> used = new LinkedHashMap<>();
+        for (Account account : accounts.findLeaves()) {
+            if (account.getMasterType() != AccountType.SYSTEM) {
+                used.putIfAbsent(account.getAsset().getId(), account.getAsset());
+            }
+        }
+        return used.values().stream()
+                .map(asset -> new AssetUsage.Use(asset, transactions.firstDateForAsset(asset.getId()).orElse(null)))
+                .toList();
+    }
+
+    /** The asset's default fees account ({@code <SYMBOL>:Fees}, EXPENSE), created on first use. */
+    Account feesAccount(Asset asset) {
+        Optional<Account> existing = accounts.findBySystemRole(asset.getId(), SystemRole.FEES);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        String name = asset.getSymbol() + ":" + FEES_ACCOUNT_NAME;
+        Optional<Account> sameName = accounts.findByName(name);
+        if (sameName.isPresent()) {
+            Account account = sameName.get();
+            if (account.getMasterType() != AccountType.EXPENSE || account.isFolder()
+                    || !account.getAsset().getId().equals(asset.getId())) {
+                throw new BusinessRuleException("'" + name + "' exists but is not an EXPENSE account in " + asset.getSymbol()
+                        + "; pass the fee account explicitly.");
+            }
+            account.setSystemRole(SystemRole.FEES);
+            return accounts.save(account);
+        }
+        return create(new AccountCreateDto(FEES_ACCOUNT_NAME, AccountType.EXPENSE, null, asset.getId()), SystemRole.FEES);
+    }
+
+    private Account create(AccountCreateDto newAccount, SystemRole role) {
         if (newAccount.name() == null || newAccount.name().isBlank()) {
             throw new ValidationException("Account name must not be empty");
         }
@@ -163,7 +203,8 @@ public class AccountService {
                 .masterType(newAccount.accountType())
                 .parent(parent)
                 .asset(asset)
-                .isInternal(Boolean.TRUE.equals(newAccount.isInternal()))
+                .systemRole(role)
+                .createdAt(clock.instant())
                 .build());
 
         if (asset != null) {
@@ -173,53 +214,48 @@ public class AccountService {
     }
 
     private void createSystemAccounts(Asset asset) {
-        if (accounts.existsByAssetAndType(asset.getId(), AccountType.SYSTEM)) {
+        for (SystemRole role : List.of(SystemRole.OPENING_BALANCE, SystemRole.BALANCE_INCREASE, SystemRole.BALANCE_DECREASE)) {
+            if (accounts.findBySystemRole(asset.getId(), role).isEmpty()) {
+                accounts.save(Account.builder()
+                        .name(asset.getSymbol() + ":" + SYSTEM_ACCOUNT_NAMES.get(role))
+                        .masterType(AccountType.SYSTEM)
+                        .asset(asset)
+                        .systemRole(role)
+                        .createdAt(clock.instant())
+                        .build());
+            }
+        }
+    }
+
+    private void postOpeningBalance(Account leaf, BigDecimal balance, LocalDate date) {
+        if (balance == null) {
+            throw new ValidationException("Opening balance is required");
+        }
+        if (balance.signum() == 0) {
             return;
         }
-        for (String name : List.of(OPENING_BALANCE, BALANCE_INCREASE, BALANCE_DECREASE)) {
-            accounts.save(Account.builder()
-                    .name(asset.getSymbol() + ":" + name)
-                    .masterType(AccountType.SYSTEM)
-                    .asset(asset)
-                    .isInternal(false)
-                    .build());
-        }
+        post(leaf, systemAccount(leaf.getAsset(), SystemRole.OPENING_BALANCE), balance,
+                date != null ? date : LocalDate.now(clock), "Opening balance for " + leaf.getName());
     }
 
-    private void postOpeningBalance(Account leaf, BigDecimal balance) {
-        Asset asset = leaf.getAsset();
-        Account opening = accounts.findByName(asset.getSymbol() + ":" + OPENING_BALANCE)
-                .orElseThrow(() -> new BusinessRuleException(
-                        "No opening balance SYSTEM account found for asset " + asset.getSymbol() + ". " +
-                        "Create a leaf account with this asset first so the SYSTEM trio is generated."));
-
-        boolean intoLeaf = increasesOnInflow(leaf);
-        transactions.save(systemTransaction("Opening balance for " + leaf.getName(),
-                intoLeaf ? opening : leaf,
-                intoLeaf ? leaf : opening,
-                balance));
-    }
-
-    private Transaction systemTransaction(String description, Account from, Account to, BigDecimal amount) {
-        SourceSystem manual = sources.findByCode(MANUAL_SOURCE)
-                .orElseThrow(() -> new BusinessRuleException(MANUAL_SOURCE + " source system not found in seed data."));
-        return Transaction.builder()
-                .description(description)
-                .type(TransactionType.SYSTEM_ADJUSTMENT)
-                .fromAccount(from)
-                .toAccount(to)
+    /** Moves {@code change} into the leaf's balance (negative: out of it), with the system account as counterpart. */
+    private void post(Account leaf, Account system, BigDecimal change, LocalDate date, String description) {
+        boolean intoLeaf = (change.signum() > 0) == leaf.getMasterType().growsWithInflow();
+        BigDecimal amount = change.abs();
+        ledger.post(Ledger.Posting.builder()
+                .from(intoLeaf ? system : leaf)
+                .to(intoLeaf ? leaf : system)
                 .fromAmount(amount)
                 .toAmount(amount)
-                .transactionDate(System.currentTimeMillis())
-                .sourceSystem(manual)
-                .feeAmount(BigDecimal.ZERO)
-                .isSystemAdjustment(true)
-                .build();
+                .date(date)
+                .description(description)
+                .build());
     }
 
-    /** ASSET and EXPENSE balances grow with money flowing in; the other types grow with money flowing out. */
-    private static boolean increasesOnInflow(Account account) {
-        return account.getMasterType() == AccountType.ASSET || account.getMasterType() == AccountType.EXPENSE;
+    private Account systemAccount(Asset asset, SystemRole role) {
+        return accounts.findBySystemRole(asset.getId(), role)
+                .orElseThrow(() -> new BusinessRuleException("No " + role + " system account for " + asset.getSymbol()
+                        + ". It is created with the first leaf account in that asset."));
     }
 
     private Account require(long id) {
@@ -229,7 +265,7 @@ public class AccountService {
 
     private Account requireLeaf(long id, String action) {
         Account account = require(id);
-        if (account.getAsset() == null) {
+        if (account.isFolder()) {
             throw new BusinessRuleException("Account '" + account.getName() + "' is a folder (no asset). " + action);
         }
         return account;

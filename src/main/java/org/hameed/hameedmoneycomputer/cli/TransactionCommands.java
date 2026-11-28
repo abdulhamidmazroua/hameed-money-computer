@@ -6,8 +6,8 @@ import org.apache.commons.csv.CSVPrinter;
 import org.hameed.hameedmoneycomputer.ledger.AccountService;
 import org.hameed.hameedmoneycomputer.ledger.TransactionCreateDto;
 import org.hameed.hameedmoneycomputer.ledger.TransactionFilter;
+import org.hameed.hameedmoneycomputer.ledger.TransactionKind;
 import org.hameed.hameedmoneycomputer.ledger.TransactionService;
-import org.hameed.hameedmoneycomputer.ledger.TransactionType;
 import org.hameed.hameedmoneycomputer.ledger.TransactionView;
 import org.hameed.hameedmoneycomputer.shared.DateUtil;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
@@ -17,33 +17,36 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
 import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.CommandOption;
-import org.springframework.shell.jline.tui.component.flow.ComponentFlow;
-import org.springframework.shell.jline.tui.component.flow.SelectItem;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
-import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
+import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 
 @Configuration
 @RequiredArgsConstructor
 public class TransactionCommands {
 
-    private static final String[] CSV_HEADER = {"description", "type", "transaction date", "from account",
-            "from amount", "to account", "to amount", "fee amount", "source system", "record creation date"};
+    private static final String[] CSV_HEADER = {"id", "date", "kind", "description", "from account", "from amount",
+            "from asset", "to account", "to amount", "to asset", "fee for", "reversal of", "reversed by",
+            "source system", "created at"};
     private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     private final TransactionService transactionService;
     private final AccountService accountService;
-    private final ComponentFlow.Builder componentFlowBuilder;
+    private final Clock clock;
 
     @Value("${hmc.report.output-dir}")
     private String reportOutputDir;
@@ -57,77 +60,27 @@ public class TransactionCommands {
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .options(
-                        CommandOption.with()
-                                .shortName('a')
-                                .longName(AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('f')
-                                .longName(FROM_AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('t')
-                                .longName(TO_AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('d')
-                                .longName(DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('D')
-                                .longName(DESCRIPTION_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('F')
-                                .longName(FROM_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('T')
-                                .longName(TO_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('N')
-                                .longName(FROM_ACCOUNT_NAME_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('M')
-                                .longName(TO_ACCOUNT_NAME_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('e')
-                                .longName(FEE_AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build())
+                        option('a', AMOUNT_ARG),
+                        option('f', FROM_AMOUNT_ARG),
+                        option('t', TO_AMOUNT_ARG),
+                        option('d', DATE_ARG),
+                        option('D', DESCRIPTION_ARG),
+                        option('F', FROM_ACCOUNT_ID_ARG),
+                        option('T', TO_ACCOUNT_ID_ARG),
+                        option('N', FROM_ACCOUNT_NAME_ARG),
+                        option('M', TO_ACCOUNT_NAME_ARG),
+                        option('e', FEE_ARG),
+                        option('E', FEE_ACCOUNT_ARG))
                 .execute(ctx -> {
                     String dateArg = getOptionOrDefault(ctx, 'd', DATE_ARG, null);
-                    LocalDate date = dateArg == null ? DateUtil.today() : DateUtil.parseUserDate(dateArg);
+                    LocalDate date = dateArg == null ? LocalDate.now(clock) : DateUtil.parseUserDate(dateArg);
 
                     var args = ctx.parsedInput().arguments();
 
                     // Resolve from-account: positional (auto-detect ID/name), or --from-account-id/--from-account-name
                     String fromAccountId;
                     if (!args.isEmpty()) {
-                        String raw = args.get(0).value();
-                        fromAccountId = raw.matches("\\d+") ? raw : String.valueOf(accountService.getAccountByName(raw).id());
+                        fromAccountId = accountId(args.get(0).value());
                     } else {
                         fromAccountId = getOptionOrDefault(ctx, 'F', FROM_ACCOUNT_ID_ARG, null);
                         String fromAccountName = getOptionOrDefault(ctx, 'N', FROM_ACCOUNT_NAME_ARG, null);
@@ -139,8 +92,7 @@ public class TransactionCommands {
                     // Resolve to-account: positional (auto-detect ID/name), or --to-account-id/--to-account-name
                     String toAccountId;
                     if (args.size() > 1) {
-                        String raw = args.get(1).value();
-                        toAccountId = raw.matches("\\d+") ? raw : String.valueOf(accountService.getAccountByName(raw).id());
+                        toAccountId = accountId(args.get(1).value());
                     } else {
                         toAccountId = getOptionOrDefault(ctx, 'T', TO_ACCOUNT_ID_ARG, null);
                         String toAccountName = getOptionOrDefault(ctx, 'M', TO_ACCOUNT_NAME_ARG, null);
@@ -156,18 +108,18 @@ public class TransactionCommands {
                         throw new ValidationException(TRANSACTION_ADD_TO_ACCOUNT_ARG_ERROR);
                     }
                     String description = getOptionOrDefault(ctx, 'D', DESCRIPTION_ARG, null);
-                    String feeAmount = getOptionOrDefault(ctx, 'e', FEE_AMOUNT_ARG, "0");
+                    String fee = getOptionOrDefault(ctx, 'e', FEE_ARG, null);
+                    String feeAccount = getOptionOrDefault(ctx, 'E', FEE_ACCOUNT_ARG, null);
 
                     // Resolve amount: positional arg 2, or --amount, or --from-amount/--to-amount
                     String fromAmount;
                     String toAmount;
                     if (args.size() > 2) {
-                        String posAmount = args.get(2).value();
-                        fromAmount = posAmount;
-                        toAmount = posAmount;
+                        fromAmount = args.get(2).value();
+                        toAmount = fromAmount;
                     } else {
                         String amount = getOptionOrDefault(ctx, 'a', AMOUNT_ARG, null);
-                        if (amount != null && !amount.isBlank()) {
+                        if (amount != null) {
                             fromAmount = amount;
                             toAmount = amount;
                         } else {
@@ -176,26 +128,36 @@ public class TransactionCommands {
                         }
                     }
 
-                    ComponentFlow.ComponentFlowResult transactionTypeResult = componentFlowBuilder.clone().reset()
-                            .withSingleItemSelector("transactionType")
-                            .name("Transaction Type: ")
-                            .selectItems(List.of(TransactionType.values()).stream()
-                                    .map(transactionType -> SelectItem.of(transactionType.toString(), transactionType.toString()))
-                                    .toList()).and().build().run();
-
-                    TransactionCreateDto transactionCreateDto = new TransactionCreateDto(
-                            description != null ? description : "",
-                            TransactionType.fromString(transactionTypeResult.getContext().get("transactionType", String.class)),
+                    List<TransactionView> posted = transactionService.createTransaction(new TransactionCreateDto(
+                            description,
                             parseId(fromAccountId, FROM_ACCOUNT_ID_ARG),
                             parseId(toAccountId, TO_ACCOUNT_ID_ARG),
                             parseAmount(fromAmount, FROM_AMOUNT_ARG),
                             parseAmount(toAmount, TO_AMOUNT_ARG),
                             date,
-                            "MANUAL_ENTRY",
-                            parseAmount(feeAmount, FEE_AMOUNT_ARG)
-                    );
+                            fee == null ? null : parseAmount(fee, FEE_ARG),
+                            feeAccount == null ? null : parseId(accountId(feeAccount), FEE_ACCOUNT_ARG)));
+                    for (TransactionView t : posted) {
+                        ctx.outputWriter().println("Recorded " + summary(t));
+                    }
+                });
+    }
 
-                    transactionService.createTransaction(transactionCreateDto);
+    @Bean
+    public Command reverseTransaction() {
+        return Command.builder()
+                .name("transaction reverse")
+                .description(TRANSACTION_REVERSE_COMMAND_DESCRIPTION)
+                .help(TRANSACTION_REVERSE_COMMAND_HELP)
+                .availabilityProvider(availabilityProvider())
+                .exitStatusExceptionMapper(exceptionMapper())
+                .options(option('i', ID_ARG))
+                .execute(ctx -> {
+                    String id = argOrOption(ctx, 0, 'i', ID_ARG);
+                    if (id == null) throw new ValidationException(TRANSACTION_REVERSE_ID_ARG_ERROR);
+                    for (TransactionView t : transactionService.reverse(parseId(id, ID_ARG))) {
+                        ctx.outputWriter().println("Recorded " + summary(t));
+                    }
                 });
     }
 
@@ -207,137 +169,35 @@ public class TransactionCommands {
                 .help(TRANSACTION_LIST_COMMAND_HELP)
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
-                .options(
-                        CommandOption.with()
-                                .shortName('T')
-                                .longName(TRANSACTION_TYPE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('f')
-                                .longName(FROM_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('t')
-                                .longName(TO_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('s')
-                                .longName(START_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('e')
-                                .longName(END_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build()
-                )
+                .options(filterOptions().toArray(CommandOption[]::new))
                 .execute(ctx -> {
-                    String transactionType = getOptionOrDefault(ctx, 'T', TRANSACTION_TYPE_ARG, null);
-                    String fromAccountId = getOptionOrDefault(ctx, 'f', FROM_ACCOUNT_ID_ARG, null);
-                    String toAccountId = getOptionOrDefault(ctx, 't', TO_ACCOUNT_ID_ARG, null);
-                    String startDate = getOptionOrDefault(ctx, 's', START_DATE_ARG, null);
-                    String endDate = getOptionOrDefault(ctx, 'e', END_DATE_ARG, null);
-
-                    TransactionFilter transactionFilter = new TransactionFilter(
-                            transactionType == null ? null : TransactionType.fromString(transactionType),
-                            optionalId(fromAccountId, FROM_ACCOUNT_ID_ARG),
-                            optionalId(toAccountId, TO_ACCOUNT_ID_ARG),
-                            optionalDate(startDate),
-                            optionalDate(endDate)
-                    );
-
-                    printTransactions(ctx, transactionService.getTransactions(transactionFilter));
+                    printTransactions(ctx.outputWriter(),
+                            transactionService.getTransactions(filter(ctx, null, null, null, null)));
                 });
     }
 
     @Bean
     public Command findTransactions() {
+        List<CommandOption> options = new ArrayList<>(filterOptions());
+        options.add(option('a', ACCOUNT_ID_ARG));
+        options.add(option((char) 0, MIN_AMOUNT_ARG));
+        options.add(option((char) 0, MAX_AMOUNT_ARG));
         return Command.builder()
                 .name("transaction find")
                 .description(TRANSACTION_FIND_COMMAND_DESCRIPTION)
                 .help(TRANSACTION_FIND_COMMAND_HELP)
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
-                .options(
-                        CommandOption.with()
-                                .shortName('T')
-                                .longName(TRANSACTION_TYPE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('f')
-                                .longName(FROM_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('t')
-                                .longName(TO_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('s')
-                                .longName(START_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('e')
-                                .longName(END_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('a')
-                                .longName(ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .longName(MIN_AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .longName(MAX_AMOUNT_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build()
-                )
+                .options(options.toArray(CommandOption[]::new))
                 .execute(ctx -> {
                     String keyword = argOrOption(ctx, 0, 'k', KEYWORD_ARG);
-                    String transactionType = getOptionOrDefault(ctx, 'T', TRANSACTION_TYPE_ARG, null);
-                    String fromAccountId = getOptionOrDefault(ctx, 'f', FROM_ACCOUNT_ID_ARG, null);
-                    String toAccountId = getOptionOrDefault(ctx, 't', TO_ACCOUNT_ID_ARG, null);
-                    String startDate = getOptionOrDefault(ctx, 's', START_DATE_ARG, null);
-                    String endDate = getOptionOrDefault(ctx, 'e', END_DATE_ARG, null);
                     String accountId = getOptionOrDefault(ctx, 'a', ACCOUNT_ID_ARG, null);
                     String minAmount = getOptionOrDefault(ctx, (char) 0, MIN_AMOUNT_ARG, null);
                     String maxAmount = getOptionOrDefault(ctx, (char) 0, MAX_AMOUNT_ARG, null);
-
-                    TransactionFilter transactionFilter = new TransactionFilter(
-                            transactionType == null ? null : TransactionType.fromString(transactionType),
-                            optionalId(fromAccountId, FROM_ACCOUNT_ID_ARG),
-                            optionalId(toAccountId, TO_ACCOUNT_ID_ARG),
-                            optionalDate(startDate),
-                            optionalDate(endDate),
-                            keyword,
-                            minAmount != null && !minAmount.isBlank() ? parseAmount(minAmount, MIN_AMOUNT_ARG) : null,
-                            maxAmount != null && !maxAmount.isBlank() ? parseAmount(maxAmount, MAX_AMOUNT_ARG) : null,
-                            optionalId(accountId, ACCOUNT_ID_ARG)
-                    );
-
-                    printTransactions(ctx, transactionService.getTransactions(transactionFilter));
+                    printTransactions(ctx.outputWriter(), transactionService.getTransactions(filter(ctx, keyword,
+                            minAmount == null ? null : parseAmount(minAmount, MIN_AMOUNT_ARG),
+                            maxAmount == null ? null : parseAmount(maxAmount, MAX_AMOUNT_ARG),
+                            optionalId(accountId, ACCOUNT_ID_ARG))));
                 });
     }
 
@@ -349,80 +209,74 @@ public class TransactionCommands {
                 .help(TRANSACTION_REPORT_COMMAND_HELP)
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
-                .options(
-                        CommandOption.with()
-                                .shortName('T')
-                                .longName(TRANSACTION_TYPE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('f')
-                                .longName(FROM_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('t')
-                                .longName(TO_ACCOUNT_ID_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('s')
-                                .longName(START_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('e')
-                                .longName(END_DATE_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build()
-                )
+                .options(filterOptions().toArray(CommandOption[]::new))
                 .execute(ctx -> {
-                    String transactionType = getOptionOrDefault(ctx, 'T', TRANSACTION_TYPE_ARG, null);
-                    String fromAccountId = getOptionOrDefault(ctx, 'f', FROM_ACCOUNT_ID_ARG, null);
-                    String toAccountId = getOptionOrDefault(ctx, 't', TO_ACCOUNT_ID_ARG, null);
-                    String startDate = getOptionOrDefault(ctx, 's', START_DATE_ARG, null);
-                    String endDate = getOptionOrDefault(ctx, 'e', END_DATE_ARG, null);
-
-                    TransactionFilter transactionFilter = new TransactionFilter(
-                            transactionType == null ? null : TransactionType.fromString(transactionType),
-                            optionalId(fromAccountId, FROM_ACCOUNT_ID_ARG),
-                            optionalId(toAccountId, TO_ACCOUNT_ID_ARG),
-                            optionalDate(startDate),
-                            optionalDate(endDate));
-                    List<TransactionView> transactions = transactionService.getTransactions(transactionFilter);
+                    List<TransactionView> transactions = transactionService.getTransactions(filter(ctx, null, null, null, null));
                     Path path = writeCsv(transactions);
                     ctx.outputWriter().println("Wrote " + transactions.size() + " transaction(s) to " + path);
                 });
     }
 
-    private void printTransactions(CommandContext ctx, List<TransactionView> transactions) {
-        ctx.outputWriter().printf("%-12s | %-50s | %-18s | %-18s | %-20s | %-12s%n", "Type", "From Account -> To Account", "From Amount", "To Amount", "Date", "Fee");
-        transactions.forEach(
-                transaction -> {
-                    String fromAccountName = transaction.from().accountName() + " (ID: " + transaction.from().accountId() + ")";
-                    String toAccountName = transaction.to().accountName() + " (ID: " + transaction.to().accountId() + ")";
-                    String accountPair = fromAccountName + " -> " + toAccountName;
-                    ctx.outputWriter().printf("%-12s | %-50s | %-18s | %-18s | %-20s | %-12s%n",
-                            transaction.type(),
-                            accountPair.length() > 50 ? accountPair.substring(0, 47) + "..." : accountPair,
-                            transaction.from().amount() + " " + symbol(transaction.from()),
-                            transaction.to().amount() + " " + symbol(transaction.to()),
-                            DateUtil.formatDateTime(transaction.date()),
-                            transaction.fee() + " " + symbol(transaction.from())
-                    );
-                }
-        );
+    private static List<CommandOption> filterOptions() {
+        return List.of(
+                option('K', KIND_ARG),
+                option('f', FROM_ACCOUNT_ID_ARG),
+                option('t', TO_ACCOUNT_ID_ARG),
+                option('s', START_DATE_ARG),
+                option('e', END_DATE_ARG));
+    }
+
+    private static TransactionFilter filter(CommandContext ctx, String keyword, BigDecimal min, BigDecimal max, Long involved) {
+        String kind = getOptionOrDefault(ctx, 'K', KIND_ARG, null);
+        return new TransactionFilter(
+                kind == null ? null : TransactionKind.fromString(kind),
+                optionalId(getOptionOrDefault(ctx, 'f', FROM_ACCOUNT_ID_ARG, null), FROM_ACCOUNT_ID_ARG),
+                optionalId(getOptionOrDefault(ctx, 't', TO_ACCOUNT_ID_ARG, null), TO_ACCOUNT_ID_ARG),
+                optionalDate(getOptionOrDefault(ctx, 's', START_DATE_ARG, null)),
+                optionalDate(getOptionOrDefault(ctx, 'e', END_DATE_ARG, null)),
+                keyword, min, max, involved);
+    }
+
+    private static void printTransactions(PrintWriter out, List<TransactionView> transactions) {
+        if (transactions.isEmpty()) {
+            out.println("No transactions found.");
+            return;
+        }
+        String format = "%-5s | %-10s | %-10s | %-46s | %-18s | %-18s | %s%n";
+        out.printf(format, "ID", "Date", "Kind", "From Account -> To Account", "From Amount", "To Amount", "Description");
+        for (TransactionView t : transactions) {
+            String accountPair = t.from().accountName() + " -> " + t.to().accountName();
+            out.printf(format,
+                    t.id(),
+                    DateUtil.formatDate(t.date()),
+                    t.kind().name().toLowerCase(),
+                    accountPair.length() > 46 ? accountPair.substring(0, 43) + "..." : accountPair,
+                    t.from().amount(),
+                    t.to().amount(),
+                    t.description() + links(t));
+        }
+    }
+
+    private static String summary(TransactionView t) {
+        String amounts = t.from().amount().equals(t.to().amount())
+                ? t.from().amount().toString()
+                : t.from().amount() + " -> " + t.to().amount();
+        return "#" + t.id() + " " + t.kind().name().toLowerCase() + " on " + DateUtil.formatDate(t.date()) + ": "
+                + t.from().accountName() + " -> " + t.to().accountName() + ", " + amounts + links(t);
+    }
+
+    private static String links(TransactionView t) {
+        StringBuilder s = new StringBuilder();
+        if (t.feeForId() != null) s.append(" [fee for #").append(t.feeForId()).append(']');
+        if (t.reversalOfId() != null) s.append(" [reverses #").append(t.reversalOfId()).append(']');
+        if (t.reversedById() != null) s.append(" [reversed by #").append(t.reversedById()).append(']');
+        return s.toString();
     }
 
     /** Writes the transactions as CSV to a new timestamped file under {@code hmc.report.output-dir}. */
     private Path writeCsv(List<TransactionView> transactions) {
         Path path = Path.of(reportOutputDir)
-                .resolve("transaction_report-" + LocalDateTime.now(DateUtil.zone()).format(FILE_STAMP) + ".csv");
+                .resolve("transaction_report-" + LocalDateTime.now(clock).format(FILE_STAMP) + ".csv");
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader(CSV_HEADER).setRecordSeparator('\n').build();
         try {
             Files.createDirectories(path.getParent());
@@ -430,16 +284,21 @@ public class TransactionCommands {
                  CSVPrinter csv = new CSVPrinter(writer, format)) {
                 for (TransactionView t : transactions) {
                     csv.printRecord(
+                            t.id(),
+                            t.date().toString(),
+                            t.kind().name(),
                             t.description(),
-                            t.type().name(),
-                            DateUtil.formatDateTime(t.date()),
-                            t.from().accountName() + " " + symbol(t.from()),
-                            t.from().amount().toPlainString(),
-                            t.to().accountName() + " " + symbol(t.to()),
-                            t.to().amount().toPlainString(),
-                            t.fee().toPlainString(),
+                            t.from().accountName(),
+                            t.from().amount().amount().toPlainString(),
+                            t.from().amount().asset(),
+                            t.to().accountName(),
+                            t.to().amount().amount().toPlainString(),
+                            t.to().amount().asset(),
+                            t.feeForId() == null ? "" : t.feeForId(),
+                            t.reversalOfId() == null ? "" : t.reversalOfId(),
+                            t.reversedById() == null ? "" : t.reversedById(),
                             t.source() == null ? "" : t.source(),
-                            t.createdAt() == null ? "" : DateUtil.formatDateTime(t.createdAt()));
+                            t.createdAt() == null ? "" : t.createdAt().toString());
                 }
             }
         } catch (IOException e) {
@@ -448,15 +307,20 @@ public class TransactionCommands {
         return path;
     }
 
-    private static String symbol(TransactionView.Leg leg) {
-        return leg.assetSymbol() == null ? "\u2014" : leg.assetSymbol();
+    /** An account given as an ID or a name. */
+    private String accountId(String raw) {
+        return raw.matches("\\d+") ? raw : String.valueOf(accountService.getAccountByName(raw).id());
     }
 
     private static Long optionalId(String raw, String label) {
         return raw == null || raw.isBlank() ? null : parseId(raw, label);
     }
 
-    private static LocalDate optionalDate(String raw) {
-        return raw == null || raw.isBlank() ? null : DateUtil.parseUserDate(raw);
+    private static CommandOption option(char shortName, String longName) {
+        var builder = CommandOption.with().longName(longName).required(false).type(String.class);
+        if (shortName != 0) {
+            builder = builder.shortName(shortName);
+        }
+        return builder.build();
     }
 }

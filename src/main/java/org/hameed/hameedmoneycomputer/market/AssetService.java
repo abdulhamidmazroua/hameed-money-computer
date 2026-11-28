@@ -1,26 +1,29 @@
 package org.hameed.hameedmoneycomputer.market;
 
 import lombok.RequiredArgsConstructor;
-import org.hameed.hameedmoneycomputer.market.provider.MarketDataProvider;
-import org.hameed.hameedmoneycomputer.market.provider.MarketInstrument;
 import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 
-/** The asset catalog: currencies, securities, commodities and property. */
+/**
+ * The asset catalog: currencies (seeded), and stocks, funds, crypto, commodities and property, added one at a time.
+ * Nothing is looked up anywhere: an asset is what you describe, priced in the currency you give. Its prices then come
+ * from {@code price set} and {@code price import} (see {@link PriceService}).
+ */
 @Service
 @RequiredArgsConstructor
 public class AssetService {
 
-    private final AssetStore assets;
-    private final MarketDataProvider marketDataProvider;
+    private static final int MAX_SYMBOL = 20;
 
+    private final AssetStore assets;
+
+    /** Adds an asset. Anything but a currency needs the currency it is priced in; a currency must not have one. */
     @Transactional
     public AssetView createAsset(AssetCreateDto newAsset) {
         if (newAsset.name() == null || newAsset.name().isBlank() || newAsset.symbol() == null || newAsset.symbol().isBlank()) {
@@ -29,15 +32,39 @@ public class AssetService {
         if (newAsset.category() == null) {
             throw new ValidationException("Asset category is required");
         }
-        if (assets.findBySymbolAndCategory(newAsset.symbol(), newAsset.category()).isPresent()) {
-            throw new BusinessRuleException("Asset " + newAsset.symbol() + " (" + newAsset.category().getCategory() + ") already exists");
+        boolean isCurrency = newAsset.category() == AssetCategory.CASH;
+        String symbol = isCurrency ? newAsset.symbol().trim().toUpperCase(Locale.ROOT) : newAsset.symbol().trim();
+        boolean hasCurrency = newAsset.currencySymbol() != null && !newAsset.currencySymbol().isBlank();
+        if (!isCurrency && !hasCurrency) {
+            throw new ValidationException("Give the currency " + symbol + " is priced in (--currency <CUR>)");
         }
-        return AssetView.from(assets.save(newAsset(newAsset, null)));
+        if (isCurrency && hasCurrency) {
+            throw new ValidationException("A currency is not priced in another currency; leave out --currency");
+        }
+        Asset currency = isCurrency ? null : requireCurrency(newAsset.currencySymbol());
+        if (symbol.length() > MAX_SYMBOL) {
+            throw new ValidationException("Symbol '" + symbol + "' is longer than " + MAX_SYMBOL + " characters");
+        }
+        if (symbol.contains(":")) {
+            throw new ValidationException("Symbol '" + symbol + "' must not contain ':' (it separates the symbol in account names)");
+        }
+        if (assets.findBySymbolAndCategory(symbol, newAsset.category()).isPresent()) {
+            throw new BusinessRuleException("Asset " + symbol + " (" + newAsset.category().getCategory() + ") already exists");
+        }
+        String name = newAsset.name().trim();
+        return AssetView.from(assets.save(Asset.builder()
+                .name(name.length() > 255 ? name.substring(0, 255) : name)
+                .symbol(symbol)
+                .category(newAsset.category())
+                .currency(currency)
+                .isTradable(newAsset.category().isTradable())
+                .build()));
     }
 
-    /** The first asset with this symbol (symbols are unique per category). */
+    /** The asset with this symbol, preferring a currency when the symbol is ambiguous. */
     public AssetView getAssetBySymbol(String symbol) {
-        return assets.findBySymbol(symbol)
+        return assets.findBySymbolAndCategory(symbol.trim().toUpperCase(Locale.ROOT), AssetCategory.CASH)
+                .or(() -> assets.findBySymbol(symbol.trim()))
                 .map(AssetView::from)
                 .orElseThrow(() -> new NotFoundException("Asset with symbol " + symbol + " not found"));
     }
@@ -50,44 +77,9 @@ public class AssetService {
         return assets.find(filter).stream().map(AssetView::from).toList();
     }
 
-    /** Imports or updates every listed instrument of {@code category} on {@code stockExchange}; returns the count. */
-    @Transactional
-    public int syncAssetData(StockExchange stockExchange, AssetCategory category) {
-        List<MarketInstrument> instruments = marketDataProvider.getExchangeSymbols(stockExchange.toString(), category);
-
-        for (MarketInstrument instrument : instruments) {
-            Map<String, String> metadata = buildMetadata(instrument);
-            Asset existing = assets.findBySymbolAndCategory(instrument.symbol(), category).orElse(null);
-            if (existing != null) {
-                existing.setName(instrument.name());
-                existing.setMetadata(metadata);
-                assets.save(existing);
-            } else {
-                assets.save(newAsset(new AssetCreateDto(instrument.name(), instrument.symbol(), instrument.category()), metadata));
-            }
-        }
-        return instruments.size();
-    }
-
-    private static Asset newAsset(AssetCreateDto dto, Map<String, String> metadata) {
-        Asset asset = Asset.builder()
-                .name(dto.name())
-                .symbol(dto.symbol())
-                .category(dto.category())
-                .isTradable(dto.category().isTradable())
-                .build();
-        asset.setMetadata(metadata);
-        return asset;
-    }
-
-    private static Map<String, String> buildMetadata(MarketInstrument instrument) {
-        Map<String, String> metadata = new HashMap<>();
-        metadata.put("symbol", instrument.symbol());
-        metadata.put("name", instrument.name());
-        metadata.put("currency", instrument.currency());
-        metadata.put("exchange", instrument.exchange());
-        metadata.put("country", instrument.country());
-        metadata.put("isin", instrument.isin());
-        return metadata;
+    private Asset requireCurrency(String symbol) {
+        String s = symbol.trim().toUpperCase(Locale.ROOT);
+        return assets.findBySymbolAndCategory(s, AssetCategory.CASH)
+                .orElseThrow(() -> new NotFoundException("Unknown currency '" + s + "'"));
     }
 }

@@ -110,16 +110,6 @@ public record ReportPeriod(LocalDate start, LocalDate end, String label) {
         return new ReportPeriod(start, end, "Custom");
     }
 
-    /** Inclusive lower bound in epoch millis (start of day in the app timezone). */
-    public long startMillis() {
-        return start == null ? Long.MIN_VALUE : start.atStartOfDay(DateUtil.zone()).toInstant().toEpochMilli();
-    }
-
-    /** Exclusive upper bound in epoch millis (start of the day after {@code end} in the app timezone). */
-    public long endExclusiveMillis() {
-        return end == null ? Long.MAX_VALUE : end.plusDays(1).atStartOfDay(DateUtil.zone()).toInstant().toEpochMilli();
-    }
-
     /** Average Gregorian month length in days (365.2425 / 12). */
     private static final BigDecimal AVG_DAYS_PER_MONTH = new BigDecimal("30.436875");
 
@@ -142,6 +132,11 @@ public record ReportPeriod(LocalDate start, LocalDate end, String label) {
         }
         long days = ChronoUnit.DAYS.between(from, to) + 1;
         return BigDecimal.valueOf(days).divide(AVG_DAYS_PER_MONTH, 4, RoundingMode.HALF_UP);
+    }
+
+    /** The day whose prices convert this period's amounts: its end, or today when it has not ended yet. */
+    public LocalDate ratesDate(LocalDate today) {
+        return end == null || end.isAfter(today) ? today : end;
     }
 
     public String describe() {

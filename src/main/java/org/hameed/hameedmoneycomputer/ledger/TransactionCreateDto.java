@@ -4,18 +4,18 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
- * A manual transaction. {@code fromAmount} is in the from-account's asset and {@code toAmount} in the to-account's,
- * so cross-currency transfers carry both sides. {@code feeAmount} defaults to zero.
+ * A manual transaction. {@code fromAmount} is in the from-account's asset and {@code toAmount} in the to-account's, so
+ * cross-currency moves carry both sides. An optional {@code fee} is posted as its own EXPENSE transaction, paid by the
+ * ASSET/LIABILITY side, to {@code feeAccountId} or by default to that asset's fees account ({@code <SYMBOL>:Fees}).
  */
 public record TransactionCreateDto(
         String description,
-        TransactionType transactionType,
         Long fromAccountId,
         Long toAccountId,
         BigDecimal fromAmount,
         BigDecimal toAmount,
-        LocalDate transactionDate,
-        String sourceSystemCode,
-        BigDecimal feeAmount
+        LocalDate date,
+        BigDecimal fee,
+        Long feeAccountId
 ) {
 }

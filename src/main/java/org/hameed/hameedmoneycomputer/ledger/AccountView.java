@@ -28,6 +28,6 @@ public record AccountView(
                 account.getParent() == null ? null : account.getParent().getId(),
                 asset == null ? null : asset.getSymbol(),
                 asset == null ? null : asset.getName(),
-                Boolean.TRUE.equals(account.getIsInternal()));
+                account.isInternal());
     }
 }

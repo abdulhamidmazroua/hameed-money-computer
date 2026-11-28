@@ -1,14 +1,14 @@
 package org.hameed.hameedmoneycomputer.reporting;
 
 import org.hameed.hameedmoneycomputer.ledger.AccountView;
+import org.hameed.hameedmoneycomputer.shared.Money;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 
-/** One account's balance and activity. The dates are null when it has no transactions. */
+/** One account's balance and activity. The balance is null for a folder; the dates are null without transactions. */
 public record AccountAudit(
         AccountView account,
-        BigDecimal balance,
+        Money balance,
         long transactionCount,
         LocalDate firstTransaction,
         LocalDate lastTransaction

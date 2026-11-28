@@ -1,7 +1,10 @@
 -- Unique indexes for composite constraints (Hibernate's ddl-auto=update
 -- can't add these via ALTER TABLE on SQLite — they must be inline in CREATE TABLE)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_symbol_category ON assets(symbol, category);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_market_quote_key ON market_quotes(base_asset_id, quote_asset_id, quote_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_price_key ON prices(asset_id, currency_id, price_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_account_system_role ON accounts(asset_id, system_role);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transaction_reversal ON transactions(reversal_of_id);
+CREATE INDEX IF NOT EXISTS idx_transaction_booking_date ON transactions(booking_date);
 
 -- Active ISO 4217 currencies (155; funds, metals, test and retired codes excluded). Idempotent.
 -- No accounts are seeded: `setup --currency <CUR>` creates the starter tree in the user's base currency.

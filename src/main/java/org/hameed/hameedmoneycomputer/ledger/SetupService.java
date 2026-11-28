@@ -15,8 +15,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * First-run setup: chooses the base currency (the default for reports) and, when the ledger is still empty,
- * creates a small, neutral set of starter accounts in it. Running it again only changes the base currency.
+ * First-run setup: chooses the base currency (the default for reports and the pivot for currency rates) and, when the
+ * ledger is still empty, creates a small, neutral set of starter accounts in it, including the default fees account.
+ * Running it again only changes the base currency.
  */
 @Service
 @RequiredArgsConstructor
@@ -59,6 +60,7 @@ public class SetupService {
         LIABILITY_FOLDERS.forEach(name -> createIfMissing(name, AccountType.LIABILITY, null, created));
         INCOME.forEach(name -> createIfMissing(name, AccountType.INCOME, currency, created));
         EXPENSES.forEach(name -> createIfMissing(name, AccountType.EXPENSE, currency, created));
+        created.add(accountService.feesAccount(currency).getName());
         return created;
     }
 
@@ -66,8 +68,7 @@ public class SetupService {
         String fullName = asset == null ? name : asset.getSymbol() + ":" + name;
         if (accounts.findByName(fullName).isEmpty()) {
             Long assetId = asset == null ? null : asset.getId();
-            created.add(accountService.createAccount(
-                    new AccountCreateDto(name, type, null, assetId, type.isInternal())).name());
+            created.add(accountService.createAccount(new AccountCreateDto(name, type, null, assetId)).name());
         }
     }
 

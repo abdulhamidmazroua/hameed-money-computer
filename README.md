@@ -30,7 +30,8 @@ Built with **Spring Boot 4 + Spring Shell 4 + GraalVM 25**, powered by **SQLite*
 |------------|-------------|
 | **Import bank statements** | Convert any format (PDF, image, XLS) to CSV, parse using a configurable layout, then auto-classify every row with regex rules + LLM |
 | **Learn from corrections** | Every applied transaction auto-creates a regex rule so future imports from the same source get smarter |
-| **Multi-currency** | Assets (currencies, stocks, gold, ...) form a graph; BFS finds the shortest conversion path for net worth in any currency |
+| **Multi-currency, as of any date** | Every asset is priced in a currency: prices you set or import, and fetched currency rates; reports value everything in any currency on any date and flag stale prices |
+| **History is never rewritten** | Fees are their own expense entries; mistakes are cancelled with reversal entries instead of edits |
 | **Idempotent imports** | SHA-256 hashing prevents duplicate transactions no matter how many times you run the same file |
 | **Hierarchical accounts** | Folders organize your accounts (Checking, Groceries, Salary); only leaf accounts hold assets and appear in transactions |
 
@@ -38,15 +39,15 @@ Built with **Spring Boot 4 + Spring Shell 4 + GraalVM 25**, powered by **SQLite*
 
 ```
 ┌─────────────┐     ┌────────────────┐     ┌───────────────┐
-│  LLM Proxy  │     │  Rules Engine  │     │ Graph Oracle  │
-│  (convert,  │◄───►│  (classify +   │◄───►│  (multi-curr  │
-│   classify) │     │   auto-learn)  │     │   valuation)  │
+│  LLM Proxy  │     │  Rules Engine  │     │ As-of Oracle  │
+│  (convert,  │◄───►│  (classify +   │◄───►│ (daily prices,│
+│   classify) │     │   auto-learn)  │     │ as-of a date) │
 └─────────────┘     └────────────────┘     └───────────────┘
                           │                        │
                      ┌────▼────────────────────────▼─────┐
                      │         SQLite Ledger              │
                      │  (assets, accounts, transactions,  │
-                     │   source_systems, market_quotes,   │
+                     │   source_systems, prices,          │
                      │   ingestion_rules, staging tables) │
                      └───────────────────────────────────┘
 ```
@@ -55,7 +56,7 @@ The system has three pillars:
 
 1. **Ingestion Pipeline** (`convert` → `source add` → `ingest parse` → `ingest apply`) — takes raw bank data and produces classified ledger entries
 2. **Rules Engine** — regex patterns match descriptions to accounts; runs before LLM for speed; auto-creates new rules on every apply
-3. **Graph Oracle** — assets are nodes, market quotes are edges; BFS traversal converts any asset to any other for net worth reports
+3. **As-of Oracle** — daily prices (set or imported by you, and fetched currency rates) convert any asset to any currency on a given date: asset → its currency → base currency → target
 
 ### Account model
 
@@ -72,18 +73,27 @@ Examples use `<CUR>` for your base currency and `<OTHER>` for any other currency
 #    on an empty ledger this also creates starter accounts (Cash, Debt, <CUR>:Salary, <CUR>:Groceries, ...)
 setup --currency <CUR>
 
-# 2. Create an account with an opening balance
-account init --name "My Wallet" --asset <CUR> --balance 5000
+# 2. Create an account with an opening balance (booked today unless --date is given)
+account init --name "My Wallet" --asset <CUR> --balance 5000 --date 01-01-2026
 
-# 3. Hold another currency? Give reports a rate to convert it
-quote set <OTHER> <CUR> --price 1.25
+# 3. Hold other currencies or securities? Currency rates are fetched; other prices come from your records
+account init --name "Travel Cash" --asset <OTHER> --balance 300
+asset add "Apple Inc." AAPL --category stock --currency USD   # you describe it; nothing is looked up
+account init --name "Broker" --asset AAPL --balance 10
+price set AAPL USD 350            # or price import prices.csv
+market sync                       # optional: reports also fetch missing currency rates
 
-# 4. See your net worth and this month's income (default: base currency)
+# 4. Record and correct transactions (the kind follows from the accounts)
+transaction add "<CUR>:My Wallet" "<CUR>:Groceries" 42.50 -D "Groceries"
+transaction reverse <id>          # cancel a mistake with a reversal entry, then record it again
+
+# 5. See your net worth and this month's income (default: base currency)
 report nw
+report nw <OTHER> --date 31-12-2025
 report income
 report cashflow this-year
 
-# 5. Import a bank statement
+# 6. Import a bank statement
 source add --name "My Bank" --code MY_BANK --file statement.csv   # register source
 ingest parse MY_BANK statement.csv                                # parse + auto-classify
 ingest review --session 1                                         # view results
@@ -128,9 +138,11 @@ Full example with all options:
 {
   "baseCurrency": "<CUR>",
   "timezone": "<Area>/<City>",
-  "marketDataProvider": "eodhd",
-  "eodhd": { "apiKey": "YOUR_EODHD_API_KEY" },
-  "twelveData": { "apiKey": "YOUR_TWELVEDATA_API_KEY" },
+  "market": {
+    "offline": false,
+    "fx": "frankfurter",
+    "staleAfterDays": 31
+  },
   "llm": {
     "provider": "ollama",
     "model": "llama3",
@@ -145,9 +157,9 @@ Full example with all options:
 |-------|----------|-------------|
 | `baseCurrency` | Set by `setup` | ISO 4217 code; the default currency for reports |
 | `timezone` | No | IANA zone id used for dates; defaults to the system timezone |
-| `marketDataProvider` | No | `"eodhd"` or `"twelvedata"` (default: `"eodhd"`) |
-| `eodhd.apiKey` | Yes* | EODHD API key. Required when using EODHD |
-| `twelveData.apiKey` | Yes* | Twelve Data API key. Required when using Twelve Data |
+| `market.offline` | No | `true`: never fetch currency rates; use stored prices (default: `false`) |
+| `market.fx` | No | Currency-rate provider, the only market data HMC fetches (default: `"frankfurter"`) |
+| `market.staleAfterDays` | No | Reports mark prices more than this many days older than the report date with `*` (default: `31`) |
 | `llm` | No | Omit to disable LLM features |
 | `llm.provider` | Yes* | `"ollama"`, `"openai"`, `"claude"`, or `"gemini"` |
 | `llm.model` | No | Defaults per provider (see table) |
@@ -163,6 +175,8 @@ Full example with all options:
 | `gemini` | `gemini-2.0-flash` | `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent` |
 
 > `baseUrl` is used as-is. You control the model by embedding it in the URL. The `model` field is also sent in the request body for providers that require it.
+
+Currency rates need no API key.
 
 **Without `llm` section:**
 - `ingest parse` uses regex rules only (no LLM classification)
@@ -204,19 +218,55 @@ Balances are **never stored** — computed from the transaction log on demand.
 | INCOME | `∑from − ∑to` |
 | SYSTEM | `∑from − ∑to` |
 
+A balance on a date counts the transactions booked on or before it.
+
+### Transactions, Fees and Corrections
+
+The kind of a transaction follows from its two accounts; you never choose it:
+
+| Accounts | Kind |
+|----------|------|
+| Two internal accounts, same asset | `transfer` |
+| Two internal accounts, different assets | `exchange` (give `--from-amount` and `--to-amount`) |
+| Income and an internal account | `income` |
+| Expense and an internal account | `expense` (a refund flows the other way) |
+| A system account | `adjustment` (opening balances, reconciliation) |
+| Two external accounts | rejected |
+
+- Within one asset both amounts are equal. A fee is never folded into them: `--fee <n>` records it as its own expense, paid by the asset/liability side, to `<CUR>:Fees` (or `--fee-account`).
+- Posted transactions are never edited or deleted. `transaction reverse <id>` books a mirror entry on the original date (and reverses its fees), so balances and reports for that day no longer include it; then record the correct one. A transaction can be reversed once.
+
 ### Idempotency
 
 Every transaction gets an `external_ref_id` — a SHA-256 hash of `sourceSystemCode|date|description|amount`. Running `ingest parse` multiple times on the same file produces **zero duplicates**.
 
-### Multi-Currency Valuation
+### Prices and Multi-Currency Valuation
 
-A graph traversal oracle converts between any two assets:
+Every asset other than a currency is priced in a currency of its own (`asset add <name> <symbol> --category <cat> --currency <CUR>`; currencies are preloaded), and every currency in the base currency. All assets are added and priced the same way; nothing is looked up. A price comes from one of two places:
 
-- **Nodes:** Every `Asset` (currencies, stocks, gold, ...) is a node
-- **Edges:** `market_quote` records are directed price edges
-- **Identity:** An asset always converts to itself at 1:1
-- **Inverse:** If A→B = r, then B→A = 1/r is derived automatically
-- **Traversal:** BFS finds the shortest path and multiplies edge weights
+| Source | What it is | Kept as |
+|--------|-----------|---------|
+| **Your records** | `price set` for one price, `price import <file>` for many (e.g. from a broker or fund statement) | `prices` table, source `manual` |
+| **Currency rates** | Each currency in use against the base currency, fetched from Frankfurter (no key) by `market sync` and by reports | `prices` table, source `fetched` |
+
+- **Which price counts:** the newest on or before the date. On the same day a price you set or import beats a fetched one. Transactions never set or imply prices.
+- **Valuation on a date** follows a fixed route: asset → its currency → base currency → target currency.
+- **`market sync`** fetches the missing days of each currency pair, from a week before its first transaction to today. It is safe to repeat, and one failing pair doesn't stop the others. Reports run it automatically when rates are out of date (at most once a day per pair); `"market": {"offline": true}` turns fetching off.
+- Reports show each foreign line's price date and mark prices more than `market.staleAfterDays` (default 31) older than the report date with `*`. A line without any price is listed as `n/a`, left out of the totals, and explained in a note; zero balances need no price. `price list` shows the newest price of everything you hold, and what has none.
+
+#### Price files
+
+`price import` reads a CSV with this header and one price per row:
+
+```csv
+date,asset,currency,price
+2026-11-30,FLAT1,EUR,215000
+2026-11-27,AAPL,USD,358.54
+```
+
+Dates are ISO (`yyyy-MM-dd`) and prices plain decimals. The file is checked as a whole: if any row is wrong (unknown asset or currency, bad date or price, the same pair and day twice), nothing is imported and each bad row is listed by line number. Importing a day again replaces that day's price.
+
+> **Automatic security prices can come back later, separately.** HMC's core fetches only currency rates. A feed for stocks, funds or crypto would be a separate tool or adapter outside the core that writes a price file for `price import`; the ledger, the price model and the reports stay as they are.
 
 ---
 
@@ -384,9 +434,9 @@ report nw
 | Command | Description |
 |---------|-------------|
 | `cat-list` | List all asset categories |
-| `asset list` | List all registered assets |
-| `asset register <name> <symbol> [--category <cat>]` | Register a new asset |
-| `asset fetch <category> <exchange>` | Sync instruments from market data provider |
+| `asset add <name> <symbol> --category <cat> --currency <CUR>` | Add an asset of any kind, priced in a currency (`--currency` not used for cash); asks for the category when it is left out |
+| `asset list` | List all assets |
+| `asset find [<keyword>] [--category <cat>]` | Search your assets |
 
 ### Accounts
 
@@ -394,7 +444,7 @@ report nw
 |---------|-------------|
 | `account list` | Display the colour-coded account tree |
 | `account create --name <n> [--parent-account-id <id>]` | Create an account (interactive) |
-| `account init --name <n> --asset <symbol> --balance <amt>` | One-shot: account + opening balance |
+| `account init --name <n> --asset <symbol> --balance <amt> [--date <d>]` | One-shot: account + opening balance |
 | `account delete <id>` | Delete an account |
 | `account find [<keyword>]` | Search accounts |
 
@@ -402,9 +452,11 @@ report nw
 
 | Command | Description |
 |---------|-------------|
-| `transaction add -F <from> -T <to> -a <amount>` | Record a transaction |
-| `transaction list [-T <type>] [-f <from>] [-t <to>]` | List/filter transactions |
-| `transaction report [-T <type>]` | Export to CSV |
+| `transaction add <from> <to> <amount> [-D <text>] [--date <d>] [--fee <n>] [--fee-account <acct>]` | Record a transaction; use `-f <n> -t <n>` instead of `<amount>` across assets |
+| `transaction reverse <id>` | Cancel a transaction and its fees with reversal entries |
+| `transaction list [-K <kind>] [-f <from-id>] [-t <to-id>] [-s <date>] [-e <date>]` | List/filter transactions (kinds: income, expense, transfer, exchange, adjustment) |
+| `transaction find [<keyword>] [-K <kind>] [--min-amount <n>] [--max-amount <n>]` | Search transactions |
+| `transaction report [-K <kind>]` | Export to CSV |
 
 ### Ingestion
 
@@ -425,25 +477,25 @@ report nw
 | `ingest discard --session <id> [--row <n>]` | Discard session or row |
 | `rule add <pattern> <target-id>` | Add a regex rule |
 
-### Market Quotes
+### Prices & Market Data
 
 | Command | Description |
 |---------|-------------|
-| `quote fetch <base> <quote>` | Auto-fetch price from Yahoo Finance |
-| `quote set <base> <quote> --price <v> [--date <d>]` | Store a manual quote |
-| `quote get <base> <quote>` | Retrieve stored quotes |
-| `quote list` | List latest quote for every pair |
-| `quote refresh` | Update every stored pair; failed pairs are reported, not fatal |
+| `price set <asset> <CUR> <price> [--date <d>]` | Set a day's price by hand (default: today); on that day it wins over a fetched rate |
+| `price import <file>` | Import prices from a CSV (`date,asset,currency,price`): every row or none |
+| `price get <asset> <CUR> [--date <d>]` | Value of one unit on a day, converting through the asset's currency and the base currency |
+| `price list` | Newest price of everything you hold (manual or fetched), and what has none |
+| `market sync` | Fetch the missing daily rates of every currency you use |
 
 ### System & Reports
 
 | Command | Description |
 |---------|-------------|
 | `setup [--currency <code>]` | Choose the base currency; on an empty ledger also creates starter accounts |
-| `hmc init --account <name> --balance <amt>` | Post an opening balance |
-| `hmc reconcile --account <name> --actual <amt>` | Fix a balance discrepancy |
+| `hmc init --account <name> --balance <amt> [--date <d>]` | Post an opening balance |
+| `hmc reconcile --account <name> --actual <amt> [--date <d>]` | Post one adjustment so the balance on that date equals the actual amount |
 | `hmc db backup [--output <dir>]` | Backup the database |
-| `report nw [<currency>]` | Net worth report (default: base currency) |
+| `report nw [<currency>] [--date <d>]` | Net worth as of a date (default: today, in the base currency) |
 | `report income [<currency>] [<period>]` | Net income by source. Periods: `this-month` (default), `last-month`, `this-year`, `last-year`, `all`; or `-s`/`-e` dates (`dd-MM-yyyy`, end inclusive) |
 | `report cashflow [<currency>] [<period>]` | Income vs. expenses, savings rate, avg monthly burn and cash runway. Same period/date options as `report income` |
 | `report data-integrity` | Ledger health check |
@@ -457,13 +509,13 @@ report nw
 
 ```
 src/main/java/org/hameed/hameedmoneycomputer/
-├── ledger/          # Accounts, transactions, opening balances & reconciliation, first-run setup, sources
-├── market/          # Assets, market quotes, FX/price conversion (FinancialOracle)
-│   └── provider/    # External market-data sources (Yahoo, EODHD, Twelve Data)
+├── ledger/          # Accounts, the Ledger (posting rules), transactions, fees & reversals, setup, sources
+├── market/          # Assets, prices (set, imported, fetched), currency-rate sync, as-of valuation (FinancialOracle)
+│   └── provider/    # Currency-rate provider (Frankfurter)
 ├── ingestion/       # Statement import: parsing, staging, rules, classifiers
 ├── reporting/       # Net worth, income, cash flow, data-integrity reports; audits
 ├── store/           # Persistence adapter: JPA implementations of the feature stores
-├── shared/          # Config, dates, typed errors, database migrations, backup
+├── shared/          # Config, Clock, Money, dates, HTTP, typed errors, database migrations, backup
 └── cli/             # Spring Shell commands, help text, terminal rendering
 ```
 
@@ -486,6 +538,6 @@ src/main/java/org/hameed/hameedmoneycomputer/
 | `source_systems` | Data import sources with format configs |
 | `transactions` | Double-entry ledger |
 | `ingestion_rules` | Regex patterns for auto-classification |
-| `market_quotes` | FX rates and security prices |
+| `prices` | Daily prices per asset, currency and day: fetched currency rates and manual prices |
 | `ingestion_staging_sessions` | Ingest session state |
 | `ingested_staged_transactions` | Staged rows awaiting apply |

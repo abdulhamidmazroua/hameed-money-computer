@@ -1,40 +1,49 @@
 package org.hameed.hameedmoneycomputer.ledger;
 
-import java.math.BigDecimal;
-import java.time.Instant;
+import org.hameed.hameedmoneycomputer.shared.Money;
 
-/** A posted transaction as seen by clients. */
+import java.time.Instant;
+import java.time.LocalDate;
+
+/**
+ * A posted transaction as seen by clients.
+ *
+ * @param feeForId     for a fee: the transaction it was charged on
+ * @param reversalOfId for a reversal: the transaction it cancels
+ * @param reversedById the reversal that cancels this transaction, if any
+ */
 public record TransactionView(
         long id,
-        Instant date,
+        LocalDate date,
         String description,
-        TransactionType type,
+        TransactionKind kind,
         Leg from,
         Leg to,
-        BigDecimal fee,
+        Long feeForId,
+        Long reversalOfId,
+        Long reversedById,
         String source,
-        boolean systemAdjustment,
         Instant createdAt
 ) {
     /** One side of the transaction, in that account's asset. */
-    public record Leg(long accountId, String accountName, String assetSymbol, BigDecimal amount) {}
+    public record Leg(long accountId, String accountName, Money amount) {}
 
-    public static TransactionView from(Transaction t) {
+    public static TransactionView from(Transaction t, Long reversedById) {
         return new TransactionView(
                 t.getId(),
-                Instant.ofEpochMilli(t.getTransactionDate()),
+                t.getBookingDate(),
                 t.getDescription(),
-                t.getType(),
+                t.getKind(),
                 leg(t.getFromAccount(), t.getFromAmount()),
                 leg(t.getToAccount(), t.getToAmount()),
-                t.getFeeAmount() == null ? BigDecimal.ZERO : t.getFeeAmount(),
+                t.getFeeForId(),
+                t.getReversalOfId(),
+                reversedById,
                 t.getSourceSystem() == null ? null : t.getSourceSystem().getName(),
-                Boolean.TRUE.equals(t.getIsSystemAdjustment()),
-                t.getCreatedAt() == null ? null : Instant.ofEpochMilli(t.getCreatedAt()));
+                t.getCreatedAt());
     }
 
-    private static Leg leg(Account account, BigDecimal amount) {
-        return new Leg(account.getId(), account.getName(),
-                account.getAsset() == null ? null : account.getAsset().getSymbol(), amount);
+    private static Leg leg(Account account, java.math.BigDecimal amount) {
+        return new Leg(account.getId(), account.getName(), Money.of(amount, account.getAsset().getSymbol()));
     }
 }

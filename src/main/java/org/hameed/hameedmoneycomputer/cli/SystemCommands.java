@@ -117,7 +117,13 @@ public class SystemCommands {
                         CommandOption.with()
                                 .shortName('b')
                                 .longName(BALANCE_ARG)
-                                .required(true)
+                                .required(false)
+                                .type(String.class)
+                                .build(),
+                        CommandOption.with()
+                                .shortName('d')
+                                .longName(DATE_ARG)
+                                .required(false)
                                 .type(String.class)
                                 .build()
                 )
@@ -130,7 +136,8 @@ public class SystemCommands {
                     if (balance == null) throw new ValidationException(HMC_INIT_BALANCE_ARG_ERROR);
 
                     long accountId = resolveAccountId(idStr, name, HMC_INIT_ACCOUNT_NOT_FOUND);
-                    accountService.openBalance(accountId, parseAmount(balance, BALANCE_ARG));
+                    accountService.openBalance(accountId, parseAmount(balance, BALANCE_ARG),
+                            optionalDate(getOptionOrDefault(ctx, 'd', DATE_ARG, null)));
                     ctx.outputWriter().println("Opening balance of " + balance + " posted.");
                 });
     }
@@ -157,7 +164,13 @@ public class SystemCommands {
                         CommandOption.with()
                                 .shortName('c')
                                 .longName(ACTUAL_ARG)
-                                .required(true)
+                                .required(false)
+                                .type(String.class)
+                                .build(),
+                        CommandOption.with()
+                                .shortName('d')
+                                .longName(DATE_ARG)
+                                .required(false)
                                 .type(String.class)
                                 .build()
                 )
@@ -170,7 +183,8 @@ public class SystemCommands {
                     if (actual == null) throw new ValidationException(HMC_RECONCILE_ACTUAL_ARG_ERROR);
 
                     long accountId = resolveAccountId(idStr, name, HMC_RECONCILE_ACCOUNT_NOT_FOUND);
-                    accountService.reconcile(accountId, parseAmount(actual, ACTUAL_ARG));
+                    accountService.reconcile(accountId, parseAmount(actual, ACTUAL_ARG),
+                            optionalDate(getOptionOrDefault(ctx, 'd', DATE_ARG, null)));
                     ctx.outputWriter().println("Reconciled to actual balance " + actual);
                 });
     }

@@ -1,14 +1,17 @@
 package org.hameed.hameedmoneycomputer.ledger;
 
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Persistence port for transactions, including the aggregate queries that balances and reports need. */
 public interface TransactionStore {
 
     Transaction save(Transaction transaction);
+
+    Optional<Transaction> findById(long id);
 
     List<Transaction> find(TransactionFilter filter);
 
@@ -22,15 +25,26 @@ public interface TransactionStore {
     long countForAccount(long accountId);
 
     /** Dates of the account's first and last transaction; empty when it has none. */
-    Optional<TimeRange> dateRangeForAccount(long accountId);
+    Optional<DateRange> dateRangeForAccount(long accountId);
 
-    /** ASSET and EXPENSE: Σin − Σout. LIABILITY, INCOME and SYSTEM: Σout − Σin. */
-    BigDecimal balanceOf(long accountId);
+    /** The account's balance from transactions booked on or before {@code asOf} (null: all), by {@link AccountType#balance}. */
+    BigDecimal balanceOf(Account account, LocalDate asOf);
 
-    /** Date of the earliest non-system transaction; empty when there is none. */
-    Optional<Instant> firstActivityDate();
+    /** Date of the earliest transaction that is not an {@link TransactionKind#ADJUSTMENT}; empty when there is none. */
+    Optional<LocalDate> firstActivityDate();
 
-    List<Transaction> findSystemAdjustments();
+    /** Date of the earliest transaction on any account holding the asset. */
+    Optional<LocalDate> firstDateForAsset(long assetId);
+
+    List<Transaction> findByKind(TransactionKind kind);
+
+    /** Fees charged on the transaction. */
+    List<Transaction> findFeesFor(long transactionId);
+
+    Optional<Transaction> findReversalOf(long transactionId);
+
+    /** Id of every reversed transaction, mapped to the id of its reversal. */
+    Map<Long, Long> reversedBy();
 
     /** Σ fromAmount across all transactions. */
     BigDecimal totalVolume();
@@ -42,12 +56,12 @@ public interface TransactionStore {
     long countOrphanedTo();
 
     /**
-     * Net outflow (Σfrom − Σto) per leaf account of {@code type}, for transactions dated in
-     * [fromMillis, toExclusiveMillis). Accounts without transactions in the range are omitted.
+     * Net outflow (Σfrom − Σto) per leaf account of {@code type}, for transactions booked in [{@code from}, {@code to}]
+     * (null bounds are open). Accounts without transactions in the range are omitted.
      */
-    List<AccountFlow> netOutflowByAccountType(AccountType type, long fromMillis, long toExclusiveMillis);
+    List<AccountFlow> netOutflowByAccountType(AccountType type, LocalDate from, LocalDate to);
 
-    record TimeRange(Instant first, Instant last) {}
+    record DateRange(LocalDate first, LocalDate last) {}
 
     record AccountFlow(Account account, BigDecimal netOutflow) {}
 }

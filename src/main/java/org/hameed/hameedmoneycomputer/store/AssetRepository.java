@@ -11,7 +11,7 @@ import java.util.Optional;
 @Repository
 public interface AssetRepository extends JpaRepository<Asset, Long>, JpaSpecificationExecutor<Asset> {
 
-    Optional<Asset> findFirstBySymbol(String symbol);
+    Optional<Asset> findFirstBySymbolIgnoreCaseOrderByIdAsc(String symbol);
 
     Optional<Asset> findBySymbolAndCategory(String symbol, AssetCategory category);
 }

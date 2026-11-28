@@ -7,8 +7,9 @@ import org.hameed.hameedmoneycomputer.ledger.SourceSystem;
 import org.hameed.hameedmoneycomputer.ledger.SourceSystemStore;
 import org.hameed.hameedmoneycomputer.ledger.Transaction;
 import org.hameed.hameedmoneycomputer.ledger.TransactionStore;
-import org.hameed.hameedmoneycomputer.ledger.TransactionType;
+import org.hameed.hameedmoneycomputer.ledger.Ledger;
 import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
+import org.hameed.hameedmoneycomputer.shared.HmcException;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,7 @@ public class StagingService {
     private final SourceSystemStore sources;
     private final AccountStore accounts;
     private final TransactionStore transactionStore;
+    private final Ledger ledger;
     private final IngestionStagingSessionRepository sessionRepository;
     private final IngestedStagedTransactionRepository stagedRepository;
     private final RuleClassifier ruleClassifier;
@@ -213,22 +215,24 @@ public class StagingService {
             Account fromAccount = amount.signum() > 0 ? counterparty : anchored;
             Account toAccount = amount.signum() > 0 ? anchored : counterparty;
 
-            Transaction tx = Transaction.builder()
-                    .description(description)
-                    .type(parseTransactionType(row.getSuggestedTxType()))
-                    .transactionDate(row.getParsedDate())
-                    .fromAccount(fromAccount)
-                    .toAccount(toAccount)
-                    .fromAmount(magnitude)
-                    .toAmount(magnitude)
-                    .feeAmount(BigDecimal.ZERO)
-                    .externalRefId(externalRef)
-                    .sourceSystem(sourceSystem)
-                    .isSystemAdjustment(false)
-                    .metadata(row.getMetadata())
-                    .build();
-
-            tx = transactionStore.save(tx);
+            Transaction tx;
+            try {
+                tx = ledger.post(Ledger.Posting.builder()
+                        .from(fromAccount)
+                        .to(toAccount)
+                        .fromAmount(magnitude)
+                        .toAmount(magnitude)
+                        .date(row.getParsedDate())
+                        .description(description)
+                        .source(sourceSystem)
+                        .externalRef(externalRef)
+                        .metadata(row.getMetadata())
+                        .build());
+            } catch (HmcException e) {
+                row.setParseError(e.getMessage());
+                skipped++;
+                continue;
+            }
             row.setAppliedTransaction(tx);
             row.setStatus(IngestedTransactionStatus.APPLIED);
             applied++;
@@ -363,15 +367,6 @@ public class StagingService {
             if (idx > 0) s = s.substring(0, idx);
         }
         return s.isBlank() ? description.trim() : s;
-    }
-
-    private static TransactionType parseTransactionType(String raw) {
-        if (raw == null) return TransactionType.BANK_TRANSFER;
-        return switch (raw.toUpperCase(Locale.ROOT)) {
-            case "CARD_TRANSACTION" -> TransactionType.CARD_TRANSACTION;
-            case "STOCK_PURCHASE" -> TransactionType.STOCK_PURCHASE;
-            default -> TransactionType.BANK_TRANSFER;
-        };
     }
 
     private static String fileHash(Path path) throws IOException {

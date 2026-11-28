@@ -1,107 +1,149 @@
 package org.hameed.hameedmoneycomputer.market;
 
-import lombok.RequiredArgsConstructor;
 import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.*;
+import java.math.MathContext;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
-@RequiredArgsConstructor
-public class FinancialOracle {
-    // Map<SourceAssetId, Map<TargetAssetId, Price>>
-    private final Map<Long, Map<Long, BigDecimal>> adjacencyList = new HashMap<>();
+/**
+ * Converts between assets as of one date: every lookup takes the pair's latest price on or before that date. The route is fixed (no graph search): an asset that is not a
+ * currency is first valued in its own currency; between two currencies a direct price is used when one exists (in
+ * either direction), otherwise both go through the base currency, the pair every currency is tracked against.
+ */
+public final class FinancialOracle {
 
-    public void addGraphNode(MarketQuote marketQuote) {
-        Long baseId = marketQuote.getBaseAsset().getId();
-        Long quoteId = marketQuote.getQuoteAsset().getId();
-        BigDecimal price = marketQuote.getPrice();
+    private static final MathContext MC = MathContext.DECIMAL64;
 
-        // 1. Forward edge (e.g. 1 USD -> 0.92 EUR)
-        adjacencyList.computeIfAbsent(baseId, k -> new HashMap<>())
-                .put(quoteId, price);
+    /** The price to use for {@code asset} in {@code currency} on or before {@code date}. */
+    @FunctionalInterface
+    public interface Prices {
+        Optional<Price> latest(Asset asset, Asset currency, LocalDate date);
+    }
 
-        // 2. Inverse edge (e.g. 1 EUR -> 1/0.92 USD)
-        // This allows the Oracle to "walk backwards" through quotes
-        if (!price.equals(BigDecimal.ZERO)) {
-            adjacencyList.computeIfAbsent(quoteId, k -> new HashMap<>())
-                    .put(baseId, BigDecimal.ONE.divide(price, 10, RoundingMode.HALF_UP));
+    /**
+     * @param value units of the target per unit of the source
+     * @param date  date of the oldest price used; null when no price was needed
+     */
+    public record Rate(BigDecimal value, LocalDate date) {
+
+        static final Rate ONE = new Rate(BigDecimal.ONE, null);
+
+        Rate times(Rate other) {
+            return new Rate(value.multiply(other.value, MC), older(date, other.date));
         }
 
-        // 3. Add Identity Edges
-        adjacencyList.computeIfAbsent(baseId, k -> new HashMap<>()).put(baseId, BigDecimal.ONE);
-        adjacencyList.computeIfAbsent(quoteId, k -> new HashMap<>()).put(quoteId, BigDecimal.ONE);
-    }
-
-    public BigDecimal getRate(Long fromId, Long toId) {
-        // Use Breadth-First Search (BFS) to find the shortest path
-        // e.g. AAPL -> USD -> EUR
-        if (fromId.equals(toId)) {
-            return BigDecimal.ONE;
+        Rate inverse() {
+            return new Rate(BigDecimal.ONE.divide(value, MC), date);
         }
 
-        Path path = findShortestPath(fromId, toId);
-
-        if (path.edges().isEmpty()) {
-            throw new BusinessRuleException(
-                    "No conversion path found between asset IDs " + fromId + " and " + toId +
-                            ". Add a market quote to connect these assets."
-            );
+        private static LocalDate older(LocalDate a, LocalDate b) {
+            if (a == null) return b;
+            if (b == null) return a;
+            return a.isBefore(b) ? a : b;
         }
-
-        return path.edges().stream()
-                .map(Edge::price)
-                .reduce(BigDecimal.ONE, BigDecimal::multiply);
     }
 
-    private Path findShortestPath(Long fromId, Long toId) {
-        Queue<Long> queue = new LinkedList<>();
-        Map<Long, Long> parent = new HashMap<>();
-        Map<Long, BigDecimal> distance = new HashMap<>();
+    private final Prices prices;
+    private final Asset base;
+    private final LocalDate asOf;
+    private final int staleAfterDays;
+    private final Map<String, Rate> cache = new HashMap<>();
 
-        queue.offer(fromId);
-        distance.put(fromId, BigDecimal.ONE);
-        parent.put(fromId, null);
+    /**
+     * @param base           the base currency; null when none is set (then only direct prices connect two currencies)
+     * @param staleAfterDays a price older than this many days before {@code asOf} is stale
+     */
+    public FinancialOracle(Prices prices, Asset base, LocalDate asOf, int staleAfterDays) {
+        this.prices = Objects.requireNonNull(prices);
+        this.base = base;
+        this.asOf = Objects.requireNonNull(asOf);
+        this.staleAfterDays = staleAfterDays;
+    }
 
-        while (!queue.isEmpty()) {
-            Long current = queue.poll();
+    public LocalDate asOf() {
+        return asOf;
+    }
 
-            if (current.equals(toId)) {
-                List<Edge> edges = new ArrayList<>();
-                Long node = toId;
+    public int staleAfterDays() {
+        return staleAfterDays;
+    }
 
-                while (parent.get(node) != null) {
-                    Long prev = parent.get(node);
-                    BigDecimal price = adjacencyList.get(prev).get(node);
-                    edges.add(0, new Edge(price));
-                    node = prev;
-                }
-
-                return new Path(edges);
-            }
-
-            Map<Long, BigDecimal> neighbors = adjacencyList.getOrDefault(current, new HashMap<>());
-            for (Long neighbor : neighbors.keySet()) {
-                if (!distance.containsKey(neighbor)) {
-                    distance.put(neighbor, BigDecimal.ONE);
-                    parent.put(neighbor, current);
-                    queue.offer(neighbor);
-                }
-            }
+    /**
+     * Units of {@code to} for one unit of {@code from}.
+     *
+     * @throws BusinessRuleException naming the missing price
+     */
+    public Rate rate(Asset from, Asset to) {
+        String key = from.getId() + ">" + to.getId();
+        Rate cached = cache.get(key);
+        if (cached == null) {
+            cached = compute(from, to);
+            cache.put(key, cached);
         }
-
-        return new Path(new ArrayList<>());
+        return cached;
     }
 
-    private record Path(
-            List<Edge> edges
-    ) {
+    public boolean isStale(Rate rate) {
+        return rate.date() != null && rate.date().isBefore(asOf.minusDays(staleAfterDays));
     }
 
-    private record Edge(
-            BigDecimal price
-    ) {
+    private Rate compute(Asset from, Asset to) {
+        if (same(from, to)) {
+            return Rate.ONE;
+        }
+        if (!from.isCurrency()) {
+            Asset currency = pricingCurrency(from);
+            return pair(from, currency).orElseThrow(() -> missing(from, currency)).times(rate(currency, to));
+        }
+        if (!to.isCurrency()) {
+            return rate(to, from).inverse();
+        }
+        Optional<Rate> direct = pair(from, to);
+        if (direct.isPresent()) {
+            return direct.get();
+        }
+        if (base != null && !same(from, base) && !same(to, base)) {
+            Rate fromInBase = pair(from, base).orElseThrow(() -> missing(from, base));
+            Rate toInBase = pair(to, base).orElseThrow(() -> missing(to, base));
+            return fromInBase.times(toInBase.inverse());
+        }
+        throw missing(from, to);
     }
 
+    /** The price of {@code a} in {@code b}, or the inverse of {@code b} in {@code a}, whichever {@link Price#PRECEDENCE} prefers. */
+    private Optional<Rate> pair(Asset a, Asset b) {
+        Optional<Price> direct = prices.latest(a, b, asOf);
+        Optional<Price> inverse = prices.latest(b, a, asOf);
+        if (inverse.isPresent() && (direct.isEmpty() || Price.PRECEDENCE.compare(inverse.get(), direct.get()) > 0)) {
+            return Optional.of(rateOf(inverse.get()).inverse());
+        }
+        return direct.map(FinancialOracle::rateOf);
+    }
 
+    private static Rate rateOf(Price price) {
+        return new Rate(price.getClose(), price.getDate());
+    }
+
+    private static Asset pricingCurrency(Asset asset) {
+        Asset currency = asset.getCurrency();
+        if (currency == null || !currency.isCurrency()) {
+            throw new BusinessRuleException(asset.getSymbol() + " has no pricing currency. Add it again with --currency <CUR>.");
+        }
+        return currency;
+    }
+
+    private BusinessRuleException missing(Asset asset, Asset currency) {
+        return new BusinessRuleException("No price for " + asset.getSymbol() + " in " + currency.getSymbol()
+                + " on or before " + asOf + ". Add one with `price set " + asset.getSymbol() + " "
+                + currency.getSymbol() + " <price>` or `price import <file>`.");
+    }
+
+    private static boolean same(Asset a, Asset b) {
+        return Objects.equals(a.getId(), b.getId());
+    }
 }

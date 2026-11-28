@@ -1,7 +1,7 @@
 package org.hameed.hameedmoneycomputer.store;
 
 import org.hameed.hameedmoneycomputer.ledger.Account;
-import org.hameed.hameedmoneycomputer.ledger.AccountType;
+import org.hameed.hameedmoneycomputer.ledger.SystemRole;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -20,6 +20,6 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
 
     boolean existsByParent_Id(Long parentId);
 
-    boolean existsByAsset_IdAndMasterType(Long assetId, AccountType masterType);
+    Optional<Account> findByAsset_IdAndSystemRole(Long assetId, SystemRole systemRole);
 
 }

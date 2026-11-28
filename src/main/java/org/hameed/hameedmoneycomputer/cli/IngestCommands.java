@@ -153,11 +153,9 @@ public class IngestCommands {
                             "#", "Status", "Date", "Description", "Amount", "Account", "Conf");
                     ctx.outputWriter().println("-".repeat(120));
 
-                    java.time.format.DateTimeFormatter dateFmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy");
-
                     for (IngestedStagedTransaction row : rows) {
                         String dateStr = row.getParsedDate() != null
-                                ? org.hameed.hameedmoneycomputer.shared.DateUtil.getDateStringFromMillis(row.getParsedDate(), dateFmt)
+                                ? org.hameed.hameedmoneycomputer.shared.DateUtil.formatDate(row.getParsedDate())
                                 : ANSI_YELLOW + row.getRawDate() + ANSI_RESET;
 
                         String desc = row.getRawDescription().length() > 38

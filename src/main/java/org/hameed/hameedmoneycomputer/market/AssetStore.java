@@ -10,7 +10,7 @@ public interface AssetStore {
 
     Optional<Asset> findById(long id);
 
-    /** First asset with this symbol. Symbols are unique per category, not globally. */
+    /** First asset with this symbol, ignoring case. Symbols are unique per category, not globally. */
     Optional<Asset> findBySymbol(String symbol);
 
     Optional<Asset> findBySymbolAndCategory(String symbol, AssetCategory category);

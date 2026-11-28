@@ -1,17 +1,5 @@
 [
   {
-    "name": "org.hameed.hameedmoneycomputer.market.provider.EodhdSymbolDto",
-    "allDeclaredConstructors": true,
-    "allDeclaredMethods": true,
-    "allRecordComponents": true
-  },
-  {
-    "name": "org.hameed.hameedmoneycomputer.market.provider.TwelveDataListContainer",
-    "allDeclaredConstructors": true,
-    "allDeclaredMethods": true,
-    "allRecordComponents": true
-  },
-  {
     "name": "org.hibernate.community.dialect.SQLiteDialect",
     "allDeclaredConstructors": true
   },
@@ -32,13 +20,7 @@
     "allRecordComponents": true
   },
   {
-    "name": "org.hameed.hameedmoneycomputer.shared.HmcConfig$ConfigData$EodhdConfig",
-    "allDeclaredConstructors": true,
-    "allDeclaredMethods": true,
-    "allRecordComponents": true
-  },
-  {
-    "name": "org.hameed.hameedmoneycomputer.shared.HmcConfig$ConfigData$TwelveDataConfig",
+    "name": "org.hameed.hameedmoneycomputer.shared.HmcConfig$MarketConfig",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,
     "allRecordComponents": true
@@ -60,5 +42,17 @@
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,
     "allRecordComponents": true
+  },
+  {
+    "name": "org.hameed.hameedmoneycomputer.store.LocalDateConverter",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true,
+    "allDeclaredMethods": true
+  },
+  {
+    "name": "org.hameed.hameedmoneycomputer.store.InstantConverter",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true,
+    "allDeclaredMethods": true
   }
 ]

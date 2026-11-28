@@ -28,7 +28,7 @@ class JpaAssetStore implements AssetStore {
 
     @Override
     public Optional<Asset> findBySymbol(String symbol) {
-        return repository.findFirstBySymbol(symbol);
+        return repository.findFirstBySymbolIgnoreCaseOrderByIdAsc(symbol);
     }
 
     @Override

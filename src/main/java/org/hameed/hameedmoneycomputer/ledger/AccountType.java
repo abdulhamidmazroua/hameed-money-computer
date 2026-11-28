@@ -19,6 +19,16 @@ public enum AccountType {
         return this == INCOME || this == EXPENSE;
     }
 
+    /** ASSET and EXPENSE balances grow with money flowing in; the other types grow with money flowing out. */
+    public boolean growsWithInflow() {
+        return this == ASSET || this == EXPENSE;
+    }
+
+    /** The balance rule: ASSET/EXPENSE = Σin − Σout; LIABILITY/INCOME/SYSTEM = Σout − Σin. */
+    public java.math.BigDecimal balance(java.math.BigDecimal in, java.math.BigDecimal out) {
+        return growsWithInflow() ? in.subtract(out) : out.subtract(in);
+    }
+
     public static AccountType fromString(String type) {
         for (AccountType accountType : AccountType.values()) {
             if (accountType.name().equalsIgnoreCase(type)) {

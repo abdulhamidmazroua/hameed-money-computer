@@ -3,27 +3,28 @@ package org.hameed.hameedmoneycomputer.reporting;
 import org.hameed.hameedmoneycomputer.ingestion.SourceService;
 import org.hameed.hameedmoneycomputer.ledger.AccountType;
 import org.hameed.hameedmoneycomputer.ledger.AccountView;
-import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
 import org.hameed.hameedmoneycomputer.support.IntegrationTest;
 import org.hameed.hameedmoneycomputer.support.LedgerFixture;
+import org.hameed.hameedmoneycomputer.support.TestSupportConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Import;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Characterization tests: pin down how balances and reports behave today, so the refactor can't change them silently.
- * Uses USD/EUR from the seed; dates are fixed in the past.
+ * Balances and reports over a small USD ledger (plus EUR/JPY where noted). Dates are fixed in the past; "today" is
+ * {@link TestSupportConfig#TODAY}. No test relies on the base currency, which other tests may change.
  */
-@Import(LedgerFixture.class)
 class LedgerAndReportsTest extends IntegrationTest {
 
     private static final ReportPeriod NOV_2025 = new ReportPeriod(LocalDate.of(2025, 11, 1), LocalDate.of(2025, 11, 30), "Custom");
+    private static final LocalDate TODAY = TestSupportConfig.TODAY;
 
     @Autowired LedgerFixture ledger;
     @Autowired ReportService reports;
@@ -34,16 +35,9 @@ class LedgerAndReportsTest extends IntegrationTest {
     AccountView salary;
     AccountView food;
 
-    @Test
-    void networthFailsWhenAnyAccountLacksAConversionPath() {
-        // Known gap: even a zero-balance account needs a quote path to the report currency, or the whole report fails.
-        ledger.account("Test Yen", AccountType.ASSET, "JPY");
-        assertThrows(BusinessRuleException.class, () -> reports.generateNetworthReport("USD"));
-    }
-
     @BeforeEach
     void ledger() {
-        bank = ledger.assetWithOpening("Test Bank", "USD", "1000");
+        bank = ledger.assetWithOpening("Test Bank", "USD", "1000");   // booked on 01-10-2025
         card = ledger.account("Test Card", AccountType.LIABILITY, "USD");
         salary = ledger.account("Test Salary", AccountType.INCOME, "USD");
         food = ledger.account("Test Food", AccountType.EXPENSE, "USD");
@@ -56,12 +50,12 @@ class LedgerAndReportsTest extends IntegrationTest {
         ledger.move(salary, bank, "999", "01-12-2025");    // outside the November period
     }
 
-    private BigDecimal balance(AccountView a) {
-        return ledger.balance(a);
-    }
-
     private static void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual), () -> "expected " + expected + " but was " + actual);
+    }
+
+    private static ReportLine line(List<ReportLine> lines, String accountName) {
+        return lines.stream().filter(l -> l.accountName().equals(accountName)).findFirst().orElseThrow();
     }
 
     @Test
@@ -72,10 +66,18 @@ class LedgerAndReportsTest extends IntegrationTest {
 
     @Test
     void balancesFollowTheTypeRules() {
-        assertAmount("4769", balance(bank));   // 1000 + 3000 - 200 - 50 + 20 + 999
-        assertAmount("50", balance(card));     // debt: 100 borrowed - 50 repaid
-        assertAmount("3999", balance(salary)); // earned
-        assertAmount("280", balance(food));    // 200 + 100 - 20 refund
+        assertAmount("4769", ledger.balance(bank));   // 1000 + 3000 - 200 - 50 + 20 + 999
+        assertAmount("50", ledger.balance(card));     // debt: 100 borrowed - 50 repaid
+        assertAmount("3999", ledger.balance(salary)); // earned
+        assertAmount("280", ledger.balance(food));    // 200 + 100 - 20 refund
+    }
+
+    @Test
+    void balancesAsOfADateCountOnlyTransactionsBookedUntilThen() {
+        assertAmount("0", ledger.balance(bank, LocalDate.of(2025, 9, 30)));
+        assertAmount("1000", ledger.balance(bank, LocalDate.of(2025, 10, 31)));
+        assertAmount("3800", ledger.balance(bank, LocalDate.of(2025, 11, 5)));  // the whole day counts
+        assertAmount("3770", ledger.balance(bank, LocalDate.of(2025, 11, 30)));
     }
 
     @Test
@@ -88,52 +90,87 @@ class LedgerAndReportsTest extends IntegrationTest {
 
     @Test
     void networthIsAssetsMinusLiabilities() {
-        NetworthReport nw = reports.generateNetworthReport("USD");
+        NetworthReport nw = reports.generateNetworthReport("USD", null);
 
-        assertTrue(nw.assetLines().stream().anyMatch(l -> l.accountName().equals("USD:Test Bank")));
-        assertTrue(nw.liabilityLines().stream().anyMatch(l -> l.accountName().equals("USD:Test Card")));
-        assertAmount(nw.totalAssets().subtract(nw.totalLiabilities()).toPlainString(), nw.netWorth());
+        assertEquals(TODAY, nw.asOf());
+        assertAmount("4769", line(nw.assetLines(), "USD:Test Bank").converted().amount());
+        assertAmount("50", line(nw.liabilityLines(), "USD:Test Card").converted().amount());
+        assertEquals(nw.totalAssets().minus(nw.totalLiabilities()), nw.netWorth());
     }
 
     @Test
-    void networthConvertsThroughQuotes() {
-        ledger.quote("EUR", "USD", "1.10");
+    void networthConvertsWithStoredPrices() {
+        ledger.price("EUR", "USD", "1.10", TODAY);
         AccountView euro = ledger.assetWithOpening("Test Euro", "EUR", "100");
 
-        NetworthReport inEur = reports.generateNetworthReport("EUR");
-        NetworthReport.NetworthLine bankLine = inEur.assetLines().stream()
-                .filter(l -> l.accountName().equals("USD:Test Bank")).findFirst().orElseThrow();
-        NetworthReport.NetworthLine euroLine = inEur.assetLines().stream()
-                .filter(l -> l.accountName().equals(euro.name())).findFirst().orElseThrow();
+        NetworthReport inEur = reports.generateNetworthReport("EUR", null);
+        ReportLine bankLine = line(inEur.assetLines(), "USD:Test Bank");
 
-        assertAmount("4769", bankLine.nativeBalance());
-        assertEquals(0, new BigDecimal("4335.45").compareTo(bankLine.convertedBalance().setScale(2, java.math.RoundingMode.HALF_UP)));
-        assertAmount("100", euroLine.convertedBalance());
+        assertAmount("4769", bankLine.amount().amount());
+        assertAmount("4335.45", bankLine.converted().amount().setScale(2, RoundingMode.HALF_UP));
+        assertEquals(TODAY, bankLine.rateDate());
+        assertFalse(bankLine.stale());
+        assertAmount("100", line(inEur.assetLines(), euro.name()).converted().amount());
+    }
+
+    @Test
+    void networthOnAPastDateUsesThatDaysBalancesAndPrices() {
+        ledger.price("EUR", "USD", "1.20", LocalDate.of(2025, 10, 15));
+        ledger.price("EUR", "USD", "1.10", TODAY);
+
+        NetworthReport nw = reports.generateNetworthReport("EUR", LocalDate.of(2025, 11, 30));
+        ReportLine bankLine = line(nw.assetLines(), "USD:Test Bank");
+
+        assertAmount("3770", bankLine.amount().amount());
+        assertAmount("3141.67", bankLine.converted().amount().setScale(2, RoundingMode.HALF_UP));  // 3770 / 1.20
+        assertEquals(LocalDate.of(2025, 10, 15), bankLine.rateDate());
+        assertTrue(bankLine.stale(), "46 days older than the report date, past the default 31");
+        assertTrue(nw.notes().stream().anyMatch(n -> n.startsWith("Prices marked * are more than 31 days older")),
+                () -> "notes: " + nw.notes());
+    }
+
+    @Test
+    void networthNeedsNoPriceForZeroBalances() {
+        ledger.account("Test Yen", AccountType.ASSET, "JPY");
+
+        ReportLine yen = line(reports.generateNetworthReport("USD", null).assetLines(), "JPY:Test Yen");
+
+        assertTrue(yen.hasPrice());
+        assertAmount("0", yen.converted().amount());
+    }
+
+    @Test
+    void networthLeavesOutLinesWithoutAPriceAndSaysWhy() {
+        ledger.assetWithOpening("Test Yen", "JPY", "5000");
+
+        NetworthReport nw = reports.generateNetworthReport("USD", null);
+
+        assertFalse(line(nw.assetLines(), "JPY:Test Yen").hasPrice());
+        assertAmount("4769", nw.totalAssets().amount());
+        assertTrue(nw.notes().stream().anyMatch(n -> n.startsWith("No price for JPY")), () -> "notes: " + nw.notes());
     }
 
     @Test
     void incomeReportSumsIncomeInPeriod() {
         IncomeReport income = reports.generateIncomeReport("USD", NOV_2025);
 
-        IncomeReport.IncomeLine line = income.lines().stream()
-                .filter(l -> l.accountName().equals("USD:Test Salary")).findFirst().orElseThrow();
-        assertAmount("3000", line.nativeAmount());
+        assertAmount("3000", line(income.lines(), "USD:Test Salary").amount().amount());
+        assertEquals(LocalDate.of(2025, 11, 30), income.ratesAsOf());
     }
 
     @Test
     void cashflowExcludesTransfersAndOpeningBalances() {
         CashflowReport cf = reports.generateCashflowReport("USD", NOV_2025);
 
-        CashflowReport.FlowLine foodLine = cf.expenseLines().stream()
-                .filter(l -> l.accountName().equals("USD:Test Food")).findFirst().orElseThrow();
-        assertAmount("280", foodLine.nativeAmount());   // card spend counts; card payment and opening don't
+        assertAmount("280", line(cf.expenseLines(), "USD:Test Food").amount().amount());   // card spend counts; card payment and opening don't
 
         // Only this test's data has transactions (the seed has none), so totals are exact.
-        assertAmount("3000", cf.totalIncome());
-        assertAmount("280", cf.totalExpenses());
-        assertAmount("2720", cf.netCashFlow());
-        assertAmount("90.6667", cf.savingsRate().setScale(4, java.math.RoundingMode.HALF_UP));
+        assertAmount("3000", cf.totalIncome().amount());
+        assertAmount("280", cf.totalExpenses().amount());
+        assertAmount("2720", cf.netCashFlow().amount());
+        assertAmount("90.6667", cf.savingsRate().setScale(4, RoundingMode.HALF_UP));
         assertAmount("0.9856", cf.elapsedMonths());   // 30 days / 30.436875
-        assertAmount("284.09", cf.avgMonthlyBurn().setScale(2, java.math.RoundingMode.HALF_UP));
+        assertAmount("284.09", cf.avgMonthlyBurn().amount().setScale(2, RoundingMode.HALF_UP));
+        assertAmount("4769", cf.liquidCash().amount());
     }
 }

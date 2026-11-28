@@ -9,7 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Import;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -19,7 +18,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Characterization tests for the current ingestion flow: parse → classify → edit → apply, plus dedupe and rules. */
-@Import(LedgerFixture.class)
 class IngestionTest extends IntegrationTest {
 
     private static final String SOURCE = "TEST_BANK";

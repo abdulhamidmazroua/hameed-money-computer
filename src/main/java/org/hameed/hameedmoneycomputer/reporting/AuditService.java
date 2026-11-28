@@ -6,7 +6,7 @@ import org.hameed.hameedmoneycomputer.ledger.AccountStore;
 import org.hameed.hameedmoneycomputer.ledger.AccountType;
 import org.hameed.hameedmoneycomputer.ledger.AccountView;
 import org.hameed.hameedmoneycomputer.ledger.TransactionStore;
-import org.hameed.hameedmoneycomputer.shared.DateUtil;
+import org.hameed.hameedmoneycomputer.shared.Money;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
 import org.springframework.stereotype.Service;
 
@@ -26,13 +26,16 @@ public class AuditService {
     public AccountAudit auditAccount(long id) {
         Account account = accounts.findById(id)
                 .orElseThrow(() -> new NotFoundException("Account with ID " + id + " not found"));
-        Optional<TransactionStore.TimeRange> range = transactions.dateRangeForAccount(id);
+        Optional<TransactionStore.DateRange> range = transactions.dateRangeForAccount(id);
+        Money balance = account.isFolder()
+                ? null
+                : Money.of(transactions.balanceOf(account, null), account.getAsset().getSymbol());
         return new AccountAudit(
                 AccountView.from(account),
-                transactions.balanceOf(id),
+                balance,
                 transactions.countForAccount(id),
-                range.map(r -> DateUtil.toLocalDate(r.first())).orElse(null),
-                range.map(r -> DateUtil.toLocalDate(r.last())).orElse(null));
+                range.map(TransactionStore.DateRange::first).orElse(null),
+                range.map(TransactionStore.DateRange::last).orElse(null));
     }
 
     public LedgerAudit auditTrail() {
@@ -42,7 +45,7 @@ public class AuditService {
             if (account.getMasterType() != AccountType.ASSET) {
                 continue;
             }
-            BigDecimal balance = transactions.balanceOf(account.getId());
+            BigDecimal balance = transactions.balanceOf(account, null);
             if (balance.signum() < 0) {
                 negatives.add(new LedgerAudit.NegativeBalance(account.getId(), account.getName(), balance));
             }

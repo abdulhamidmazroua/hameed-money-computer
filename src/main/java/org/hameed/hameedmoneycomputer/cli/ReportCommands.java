@@ -3,13 +3,15 @@ package org.hameed.hameedmoneycomputer.cli;
 import lombok.RequiredArgsConstructor;
 import org.hameed.hameedmoneycomputer.reporting.ReportPeriod;
 import org.hameed.hameedmoneycomputer.reporting.ReportService;
-import org.hameed.hameedmoneycomputer.shared.DateUtil;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
 import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.CommandOption;
+
+import java.time.Clock;
+import java.time.LocalDate;
 
 import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
@@ -19,6 +21,7 @@ import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
 public class ReportCommands {
 
     private final ReportService reportService;
+    private final Clock clock;
 
     @Bean
     public Command reportNetworth() {
@@ -27,17 +30,24 @@ public class ReportCommands {
                 .description(REPORT_NW_COMMAND_DESCRIPTION)
                 .help(REPORT_NW_COMMAND_HELP)
                 .options(CommandOption.with()
-                        .shortName('c')
-                        .longName(CURRENCY_ARG)
-                        .required(false)
-                        .type(String.class)
-                        .build()
+                                .shortName('c')
+                                .longName(CURRENCY_ARG)
+                                .required(false)
+                                .type(String.class)
+                                .build(),
+                        CommandOption.with()
+                                .shortName('d')
+                                .longName(DATE_ARG)
+                                .required(false)
+                                .type(String.class)
+                                .build()
                 )
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
                     String currency = argOrOption(ctx, 0, 'c', CURRENCY_ARG);
-                    ReportPrinter.print(ctx.outputWriter(), reportService.generateNetworthReport(currency));
+                    ReportPrinter.print(ctx.outputWriter(), reportService.generateNetworthReport(currency,
+                            optionalDate(getOptionOrDefault(ctx, 'd', DATE_ARG, null))));
                 });
     }
 
@@ -128,7 +138,7 @@ public class ReportCommands {
         String startDate = getOptionOrDefault(ctx, 's', START_DATE_ARG, null);
         String endDate = getOptionOrDefault(ctx, 'e', END_DATE_ARG, null);
 
-        ReportPeriod period = ReportPeriod.resolve(preset, startDate, endDate, DateUtil.today());
+        ReportPeriod period = ReportPeriod.resolve(preset, startDate, endDate, LocalDate.now(clock));
         return new CurrencyAndPeriod(currency, period);
     }
 }

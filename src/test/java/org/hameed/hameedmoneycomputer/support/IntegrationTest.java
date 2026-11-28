@@ -1,6 +1,9 @@
 package org.hameed.hameedmoneycomputer.support;
 
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +19,9 @@ import java.nio.file.Path;
  *   <li>Runs against a throwaway database and config under {@code target/}, never the real {@code ~/.hmc}.</li>
  *   <li>Disables the interactive shell so the context starts and returns instead of waiting for input.</li>
  *   <li>Each test runs in a transaction that is rolled back, so tests don't see each other's data.</li>
+ *   <li>The clock is fixed at {@link TestSupportConfig#TODAY} and the network is a {@link FakeHttpFetcher}.</li>
  * </ul>
+ * config.json is shared and not rolled back: tests must not rely on a base currency set by another test.
  */
 @SpringBootTest(properties = {
         "spring.shell.interactive.enabled=false",
@@ -25,7 +30,16 @@ import java.nio.file.Path;
         "logging.level.org.springframework.shell.core.NonInteractiveShellRunner=OFF"
 })
 @Transactional
+@Import({TestSupportConfig.class, LedgerFixture.class})
 public abstract class IntegrationTest {
+
+    @Autowired
+    protected FakeHttpFetcher http;
+
+    @AfterEach
+    void resetNetwork() {
+        http.reset();
+    }
 
     private static final Path HOME = createHome();
 

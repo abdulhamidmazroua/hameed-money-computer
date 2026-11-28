@@ -9,6 +9,7 @@ import java.io.Reader;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -72,12 +73,12 @@ public final class GenericParser {
             return ParsedRow.error(rowIndex, rawDate, rawDescription, rawAmount, "Description column is empty");
         }
 
-        Long parsedDate = null;
+        LocalDate parsedDate = null;
         String dateError = null;
         for (String dateFormat : config.dateFormats()) {
             try {
                 DateTimeFormatter fmt = DateTimeFormatter.ofPattern(dateFormat, Locale.ENGLISH);
-                parsedDate = org.hameed.hameedmoneycomputer.shared.DateUtil.parseDateStringToMillis(rawDate.trim(), fmt);
+                parsedDate = LocalDate.parse(rawDate.trim(), fmt);
                 break;
             } catch (DateTimeParseException ignored) {
             }
@@ -86,7 +87,7 @@ public final class GenericParser {
             for (String dateFormat : FALLBACK_DATE_FORMATS) {
                 try {
                     DateTimeFormatter fmt = DateTimeFormatter.ofPattern(dateFormat, Locale.ENGLISH);
-                    parsedDate = org.hameed.hameedmoneycomputer.shared.DateUtil.parseDateStringToMillis(rawDate.trim(), fmt);
+                    parsedDate = LocalDate.parse(rawDate.trim(), fmt);
                     break;
                 } catch (DateTimeParseException ignored) {
                 }
@@ -134,7 +135,7 @@ public final class GenericParser {
             String rawDate,
             String rawDescription,
             String rawAmount,
-            Long parsedDate,
+            LocalDate parsedDate,
             BigDecimal parsedAmount,
             String dateError,
             String amountError

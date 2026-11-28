@@ -47,7 +47,7 @@ class SetupTest extends IntegrationTest {
 
         assertEquals("EUR", result.baseCurrency());
         assertTrue(setup.isSetUp());
-        assertTrue(result.createdAccounts().containsAll(List.of("Cash", "Debt", "EUR:Salary", "EUR:Groceries")));
+        assertTrue(result.createdAccounts().containsAll(List.of("Cash", "Debt", "EUR:Salary", "EUR:Groceries", "EUR:Fees")));
 
         AccountView groceries = accounts.getAccountByName("EUR:Groceries");
         assertEquals(AccountType.EXPENSE, groceries.type());
@@ -62,7 +62,7 @@ class SetupTest extends IntegrationTest {
     void reportsDefaultToTheBaseCurrency() {
         setup.setup("JPY");
 
-        assertEquals("JPY", reports.generateNetworthReport(null).currency());
+        assertEquals("JPY", reports.generateNetworthReport(null, null).currency());
     }
 
     @Test

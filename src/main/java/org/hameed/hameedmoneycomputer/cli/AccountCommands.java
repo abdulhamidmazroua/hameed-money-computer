@@ -7,6 +7,7 @@ import org.hameed.hameedmoneycomputer.ledger.AccountService;
 import org.hameed.hameedmoneycomputer.ledger.AccountType;
 import org.hameed.hameedmoneycomputer.ledger.AccountView;
 import org.hameed.hameedmoneycomputer.market.AssetService;
+import org.hameed.hameedmoneycomputer.shared.Money;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,7 +16,6 @@ import org.springframework.shell.core.command.CommandOption;
 import org.springframework.shell.jline.tui.component.flow.ComponentFlow;
 import org.springframework.shell.jline.tui.component.flow.SelectItem;
 
-import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -99,8 +99,7 @@ public class AccountCommands {
                             accountName,
                             AccountType.fromString(accountType),
                             parentAccountId != null && !parentAccountId.isBlank() ? parseId(parentAccountId, PARENT_ACCOUNT_ID_ARG) : null,
-                            assetIdLong,
-                            AccountType.fromString(accountType).isInternal()
+                            assetIdLong
                     ));
                 });
     }
@@ -135,6 +134,12 @@ public class AccountCommands {
                                 .longName(BALANCE_ARG)
                                 .required(true)
                                 .type(String.class)
+                                .build(),
+                        CommandOption.with()
+                                .shortName('d')
+                                .longName(DATE_ARG)
+                                .required(false)
+                                .type(String.class)
                                 .build())
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
@@ -150,7 +155,8 @@ public class AccountCommands {
                     Long parentAccountId = parentId != null && !parentId.isBlank() ? parseId(parentId, PARENT_ACCOUNT_ID_ARG) : null;
 
                     AccountView account = accountService.createAccountWithOpeningBalance(
-                            accountName, parentAccountId, assetSymbol, parseAmount(balanceStr, BALANCE_ARG));
+                            accountName, parentAccountId, assetSymbol, parseAmount(balanceStr, BALANCE_ARG),
+                            optionalDate(getOptionOrDefault(ctx, 'd', DATE_ARG, null)));
                     ctx.outputWriter().println("Account '" + account.name() + "' created with opening balance " + balanceStr + " " + assetSymbol + ".");
                 });
     }
@@ -224,14 +230,14 @@ public class AccountCommands {
                     for (AccountView account : results) {
                         String assetName = account.folder() ? "—" : account.assetSymbol();
                         boolean isLeaf = !parentIds.contains(account.id());
-                        BigDecimal balance = account.folder() ? null : accountService.balance(account.id());
+                        Money balance = account.folder() ? null : accountService.balance(account.id());
                         ctx.outputWriter().printf("%-4d | %-40s | %-10s | %-10s | %-10s | %-18s | %-7s%n",
                                 account.id(),
                                 truncate(account.name(), 40),
                                 account.type(),
                                 assetName,
                                 isLeaf ? "yes" : "no",
-                                balance == null ? "—" : nf.format(balance) + " " + assetName,
+                                balance == null ? "—" : nf.format(balance.amount()) + " " + balance.asset(),
                                 account.internal());
                     }
                 });

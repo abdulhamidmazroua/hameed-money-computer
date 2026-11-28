@@ -15,14 +15,14 @@ public final class CommandConstants {
     public static final String NAME_ARG = "name";
     public static final String SYMBOL_ARG = "symbol";
     public static final String CATEGORY_ARG = "category";
-    public static final String EXCHANGE_ARG = "exchange";
     public static final String DESCRIPTION_ARG = "description";
     public static final String DATE_ARG = "date";
     public static final String BALANCE_ARG = "balance";
     public static final String AMOUNT_ARG = "amount";
     public static final String FROM_AMOUNT_ARG = "from-amount";
     public static final String TO_AMOUNT_ARG = "to-amount";
-    public static final String FEE_AMOUNT_ARG = "fee-amount";
+    public static final String FEE_ARG = "fee";
+    public static final String FEE_ACCOUNT_ARG = "fee-account";
     public static final String MIN_AMOUNT_ARG = "min-amount";
     public static final String MAX_AMOUNT_ARG = "max-amount";
     public static final String ACCOUNT_ARG = "account";
@@ -34,15 +34,13 @@ public final class CommandConstants {
     public static final String ASSET_ARG = "asset";
     public static final String PATTERN_ARG = "pattern";
     public static final String TARGET_ARG = "target";
-    public static final String BASE_ARG = "base";
-    public static final String QUOTE_ARG = "quote";
     public static final String PRICE_ARG = "price";
     public static final String CURRENCY_ARG = "currency";
     public static final String KEYWORD_ARG = "keyword";
     public static final String TYPE_ARG = "type";
     public static final String ACTUAL_ARG = "actual";
     public static final String OUTPUT_ARG = "output";
-    public static final String TRANSACTION_TYPE_ARG = "transaction-type";
+    public static final String KIND_ARG = "kind";
     public static final String START_DATE_ARG = "start-date";
     public static final String END_DATE_ARG = "end-date";
     public static final String PERIOD_ARG = "period";
@@ -51,6 +49,7 @@ public final class CommandConstants {
     public static final String ID_ARG = "id";
     public static final String TRADABLE_ARG = "tradable";
     public static final String NON_TRADABLE_ARG = "non-tradable";
+    public static final String FILE_ARG = "file";
 
     // ─── Asset commands ────────────────────────────────────────────────────────
 
@@ -61,35 +60,25 @@ public final class CommandConstants {
               cat-list""";
     public static final String CAT_LIST_COMMAND_HELP = CAT_LIST_COMMAND_DESCRIPTION + "\n" + CAT_LIST_COMMAND_USAGE;
 
-    // asset fetch
-    public static final String ASSET_FETCH_COMMAND_DESCRIPTION = "Fetch available securities from an exchange";
-    public static final String ASSET_FETCH_COMMAND_USAGE = """
+    // asset add
+    public static final String ASSET_ADD_COMMAND_DESCRIPTION = "Add an asset: a stock, ETF, fund, crypto, commodity, property or currency";
+    public static final String ASSET_ADD_COMMAND_USAGE = """
             Usage:
               Options:
-                asset fetch --category <category> (-c) --exchange <exchange> (-e)
+                asset add --name <name> (-n) --symbol <symbol> (-s) --category <category> (-c) --currency <CUR> (-u)
               Positional:
-                asset fetch <category> <exchange>
+                asset add <name> <symbol> --category <category> --currency <CUR>
+            <symbol> is how the asset appears in account names. --currency is the currency it is priced
+            in (not used for --category cash). Nothing is looked up: its prices come from `price set`
+            and `price import`. Without --category you are asked.
             """ + HYBRID_USAGE_WARNING;
-    public static final String ASSET_FETCH_COMMAND_HELP = ASSET_FETCH_COMMAND_DESCRIPTION + "\n" + ASSET_FETCH_COMMAND_USAGE;
-    public static final String ASSET_FETCH_CATEGORY_ARG_ERROR = "<category> is missing. Use --category <category> (-c) or pass it as the first positional argument.\n" + ASSET_FETCH_COMMAND_USAGE;
-    public static final String ASSET_FETCH_EXCHANGE_ARG_ERROR = "<exchange> is missing. Use --exchange <exchange> (-e) or pass it as the second positional argument.\n" + ASSET_FETCH_COMMAND_USAGE;
-    public static final String ASSET_FETCH_UNSUPPORTED_CATEGORY = "Unsupported category: %s. Use stock, etf, or fund.";
-
-    // asset register
-    public static final String ASSET_REGISTER_COMMAND_DESCRIPTION = "Register a new asset manually";
-    public static final String ASSET_REGISTER_COMMAND_USAGE = """
-            Usage:
-              Options:
-                asset register --name <name> (-n) --symbol <symbol> (-s) [--category <category> (-c)]
-              Positional:
-                asset register <name> <symbol> [--category <category>]
-            """ + HYBRID_USAGE_WARNING;
-    public static final String ASSET_REGISTER_COMMAND_HELP = ASSET_REGISTER_COMMAND_DESCRIPTION + "\n" + ASSET_REGISTER_COMMAND_USAGE;
-    public static final String ASSET_REGISTER_NAME_ARG_ERROR = "<name> is missing. Use --name <name> (-n) or pass it as the first positional argument.\n" + ASSET_REGISTER_COMMAND_USAGE;
-    public static final String ASSET_REGISTER_SYMBOL_ARG_ERROR = "<symbol> is missing. Use --symbol <symbol> (-s) or pass it as the second positional argument.\n" + ASSET_REGISTER_COMMAND_USAGE;
+    public static final String ASSET_ADD_COMMAND_HELP = ASSET_ADD_COMMAND_DESCRIPTION + "\n" + ASSET_ADD_COMMAND_USAGE;
+    public static final String ASSET_ADD_NAME_ARG_ERROR = "<name> is missing. Use --name <name> (-n) or pass it as the first positional argument.\n" + ASSET_ADD_COMMAND_USAGE;
+    public static final String ASSET_ADD_SYMBOL_ARG_ERROR = "<symbol> is missing. Use --symbol <symbol> (-s) or pass it as the second positional argument.\n" + ASSET_ADD_COMMAND_USAGE;
+    public static final String ASSET_ADD_CATEGORY_ARG_ERROR = "<category> is missing. Use --category <category> (-c); `cat-list` shows the categories.\n" + ASSET_ADD_COMMAND_USAGE;
 
     // asset list
-    public static final String ASSET_LIST_COMMAND_DESCRIPTION = "List all registered assets";
+    public static final String ASSET_LIST_COMMAND_DESCRIPTION = "List all assets";
     public static final String ASSET_LIST_COMMAND_USAGE = """
             Usage:
               asset list""";
@@ -127,10 +116,12 @@ public final class CommandConstants {
             Usage:
               Options:
                 account init --name <name> (-n) --asset <symbol> (-a) --balance <amount> (-b) [--parent-account-id <id> (-p)]
+                             [--date <date> (-d)]
               Positional:
-                account init <name> <asset-symbol> <balance> [--parent-account-id <id>]
+                account init <name> <asset-symbol> <balance> [--parent-account-id <id>] [--date <date>]
+            The opening balance is booked on --date (default: today).
             Note: The account name is auto-prefixed with the asset symbol (e.g. <CUR>:Wallet).
-            The asset must already exist — register it first with `asset register`.
+            The asset must already exist — add it first with `asset add`.
             """ + HYBRID_USAGE_WARNING;
     public static final String INIT_ACCOUNT_COMMAND_HELP = INIT_ACCOUNT_COMMAND_DESCRIPTION + "\n" + INIT_ACCOUNT_COMMAND_USAGE;
     public static final String INIT_ACCOUNT_NAME_ARG_ERROR = "<name> is missing. Use --name <name> (-n) or pass it as the first positional argument.\n" + INIT_ACCOUNT_COMMAND_USAGE;
@@ -174,12 +165,17 @@ public final class CommandConstants {
             Usage:
               Options:
                 transaction add [--amount <n> (-a)] | [--from-amount <n> (-f) --to-amount <n> (-t)]
-                             [--fee-amount <n> (-e)] [--date <date> (-d)] [--description <text> (-D)]
+                             [--fee <n> (-e)] [--fee-account <account> (-E)]
+                             [--date <date> (-d)] [--description <text> (-D)]
                              --from-account-id <id> (-F) | --from-account-name <name> (-N)
                              --to-account-id <id> (-T) | --to-account-name <name> (-M)
               Positional:
                 transaction add <from-account> <to-account> [<amount>]
             (<from-account> and <to-account> auto-detect ID vs name.)
+            The kind (income, expense, transfer, exchange) follows from the two accounts.
+            Use --from-amount/--to-amount when the accounts hold different assets.
+            A fee is recorded as its own expense, paid by the asset/liability side, to --fee-account
+            or by default to <CUR>:Fees.
             """ + HYBRID_USAGE_WARNING;
     public static final String TRANSACTION_ADD_COMMAND_HELP = TRANSACTION_ADD_COMMAND_DESCRIPTION + "\n" + TRANSACTION_ADD_COMMAND_USAGE;
     public static final String TRANSACTION_ADD_FROM_ACCOUNT_ARG_ERROR = "Either --from-account-id (-F), --from-account-name (-N), or a positional account is required.\n" + TRANSACTION_ADD_COMMAND_USAGE;
@@ -187,25 +183,40 @@ public final class CommandConstants {
     public static final String TRANSACTION_ADD_AMOUNT_ARG_ERROR = "<amount> or <from-amount> is missing. Use --amount <n> (-a), --from-amount <n> (-f), or pass it as the third positional argument.\n" + TRANSACTION_ADD_COMMAND_USAGE;
     public static final String TRANSACTION_ADD_TO_AMOUNT_ARG_ERROR = "<amount> or <to-amount> is missing. Use --amount <n> (-a), --to-amount <n> (-t), or pass it as the third positional argument.\n" + TRANSACTION_ADD_COMMAND_USAGE;
 
+    // transaction reverse
+    public static final String TRANSACTION_REVERSE_COMMAND_DESCRIPTION = "Cancel a transaction (and its fees) with reversal entries";
+    public static final String TRANSACTION_REVERSE_COMMAND_USAGE = """
+            Usage:
+              Options:
+                transaction reverse --id <id> (-i)
+              Positional:
+                transaction reverse <id>
+            Posted transactions are never edited or deleted. A reversal is booked on the original date,
+            so balances and reports for that day no longer include it. Record the correct one afterwards.
+            """ + HYBRID_USAGE_WARNING;
+    public static final String TRANSACTION_REVERSE_COMMAND_HELP = TRANSACTION_REVERSE_COMMAND_DESCRIPTION + "\n" + TRANSACTION_REVERSE_COMMAND_USAGE;
+    public static final String TRANSACTION_REVERSE_ID_ARG_ERROR = "<id> is missing. Use --id <id> (-i) or pass it as the first positional argument.\n" + TRANSACTION_REVERSE_COMMAND_USAGE;
+
     // transaction list
     public static final String TRANSACTION_LIST_COMMAND_DESCRIPTION = "List transactions with optional filters";
     public static final String TRANSACTION_LIST_COMMAND_USAGE = """
             Usage:
               Options:
-                transaction list [--transaction-type <type> (-T)] [--from-account-id <id> (-f)]
+                transaction list [--kind <kind> (-K)] [--from-account-id <id> (-f)]
                                   [--to-account-id <id> (-t)] [--start-date <date> (-s)]
                                   [--end-date <date> (-e)]
               Positional:
                 (All arguments are via options — omitting all lists every transaction.)
+            Kinds: income, expense, transfer, exchange, adjustment.
             """ + HYBRID_USAGE_WARNING;
     public static final String TRANSACTION_LIST_COMMAND_HELP = TRANSACTION_LIST_COMMAND_DESCRIPTION + "\n" + TRANSACTION_LIST_COMMAND_USAGE;
 
     // transaction find
-    public static final String TRANSACTION_FIND_COMMAND_DESCRIPTION = "Search transactions by keyword, amount range, account, type, or date";
+    public static final String TRANSACTION_FIND_COMMAND_DESCRIPTION = "Search transactions by keyword, amount range, account, kind, or date";
     public static final String TRANSACTION_FIND_COMMAND_USAGE = """
             Usage:
               Options:
-                transaction find [--transaction-type <type> (-T)] [--from-account-id <id> (-f)]
+                transaction find [--kind <kind> (-K)] [--from-account-id <id> (-f)]
                                   [--to-account-id <id> (-t)] [--start-date <date> (-s)]
                                   [--end-date <date> (-e)] [--account-id <id> (-a)]
                                   [--min-amount <n>] [--max-amount <n>]
@@ -219,7 +230,7 @@ public final class CommandConstants {
     public static final String TRANSACTION_REPORT_COMMAND_USAGE = """
             Usage:
               Options:
-                transaction report [--transaction-type <type> (-T)] [--from-account-id <id> (-f)]
+                transaction report [--kind <kind> (-K)] [--from-account-id <id> (-f)]
                                     [--to-account-id <id> (-t)] [--start-date <date> (-s)]
                                     [--end-date <date> (-e)]
               Positional:
@@ -227,61 +238,72 @@ public final class CommandConstants {
             """ + HYBRID_USAGE_WARNING;
     public static final String TRANSACTION_REPORT_COMMAND_HELP = TRANSACTION_REPORT_COMMAND_DESCRIPTION + "\n" + TRANSACTION_REPORT_COMMAND_USAGE;
 
-    // ─── Quote commands ────────────────────────────────────────────────────────
+    // ─── Price and market commands ─────────────────────────────────────────────
 
-    // quote set
-    public static final String QUOTE_SET_COMMAND_DESCRIPTION = "Set a market quote manually";
-    public static final String QUOTE_SET_COMMAND_USAGE = """
+    // price set
+    public static final String PRICE_SET_COMMAND_DESCRIPTION = "Set an asset's price on a day by hand (on that day it wins over a fetched rate)";
+    public static final String PRICE_SET_COMMAND_USAGE = """
             Usage:
               Options:
-                quote set [--base <symbol> (-b)] [--quote <symbol> (-q)] --price <price> (-p) [--date <date> (-d)]
+                price set --asset <symbol> (-a) --currency <CUR> (-c) --price <price> (-p) [--date <date> (-d)]
               Positional:
-                quote set <base-symbol> <quote-symbol> <price> [--date <date>]
+                price set <asset> <CUR> <price> [--date <date>]
+            The price is what one unit of <asset> costs in <CUR> on that day (default: today).
             """ + HYBRID_USAGE_WARNING;
-    public static final String QUOTE_SET_COMMAND_HELP = QUOTE_SET_COMMAND_DESCRIPTION + "\n" + QUOTE_SET_COMMAND_USAGE;
-    public static final String QUOTE_SET_BASE_ARG_ERROR = "<base> is missing. Use --base <symbol> (-b) or pass it as the first positional argument.\n" + QUOTE_SET_COMMAND_USAGE;
-    public static final String QUOTE_SET_QUOTE_ARG_ERROR = "<quote> is missing. Use --quote <symbol> (-q) or pass it as the second positional argument.\n" + QUOTE_SET_COMMAND_USAGE;
-    public static final String QUOTE_SET_PRICE_ARG_ERROR = "<price> is missing. Use --price <price> (-p) or pass it as the third positional argument.\n" + QUOTE_SET_COMMAND_USAGE;
+    public static final String PRICE_SET_COMMAND_HELP = PRICE_SET_COMMAND_DESCRIPTION + "\n" + PRICE_SET_COMMAND_USAGE;
+    public static final String PRICE_SET_ASSET_ARG_ERROR = "<asset> is missing. Use --asset <symbol> (-a) or pass it as the first positional argument.\n" + PRICE_SET_COMMAND_USAGE;
+    public static final String PRICE_SET_CURRENCY_ARG_ERROR = "<CUR> is missing. Use --currency <CUR> (-c) or pass it as the second positional argument.\n" + PRICE_SET_COMMAND_USAGE;
+    public static final String PRICE_SET_PRICE_ARG_ERROR = "<price> is missing. Use --price <price> (-p) or pass it as the third positional argument.\n" + PRICE_SET_COMMAND_USAGE;
 
-    // quote get
-    public static final String QUOTE_GET_COMMAND_DESCRIPTION = "Look up a stored market quote";
-    public static final String QUOTE_GET_COMMAND_USAGE = """
+    // price import
+    public static final String PRICE_IMPORT_COMMAND_DESCRIPTION = "Import prices from a CSV file (date,asset,currency,price)";
+    public static final String PRICE_IMPORT_COMMAND_USAGE = """
             Usage:
               Options:
-                quote get [--base <symbol> (-b)] [--quote <symbol> (-q)]
+                price import --file <path> (-f)
               Positional:
-                quote get <base-symbol> <quote-symbol>
+                price import <path>
+            The file starts with the header date,asset,currency,price; each row is one price:
+              2026-11-30,FLAT1,EUR,215000
+            Dates are yyyy-MM-dd, prices plain decimals. Each row counts as a manual price. The whole
+            file is checked first: if any row is wrong, nothing is imported and every wrong row is listed.
             """ + HYBRID_USAGE_WARNING;
-    public static final String QUOTE_GET_COMMAND_HELP = QUOTE_GET_COMMAND_DESCRIPTION + "\n" + QUOTE_GET_COMMAND_USAGE;
-    public static final String QUOTE_GET_BASE_ARG_ERROR = "<base> is missing. Use --base <symbol> (-b) or pass it as the first positional argument.\n" + QUOTE_GET_COMMAND_USAGE;
-    public static final String QUOTE_GET_QUOTE_ARG_ERROR = "<quote> is missing. Use --quote <symbol> (-q) or pass it as the second positional argument.\n" + QUOTE_GET_COMMAND_USAGE;
+    public static final String PRICE_IMPORT_COMMAND_HELP = PRICE_IMPORT_COMMAND_DESCRIPTION + "\n" + PRICE_IMPORT_COMMAND_USAGE;
+    public static final String PRICE_IMPORT_FILE_ARG_ERROR = "<path> is missing. Use --file <path> (-f) or pass it as the first positional argument.\n" + PRICE_IMPORT_COMMAND_USAGE;
 
-    // quote fetch
-    public static final String QUOTE_FETCH_COMMAND_DESCRIPTION = "Fetch the latest quote from Yahoo Finance and save it";
-    public static final String QUOTE_FETCH_COMMAND_USAGE = """
+    // price get
+    public static final String PRICE_GET_COMMAND_DESCRIPTION = "Value of one unit of an asset in a currency on a day";
+    public static final String PRICE_GET_COMMAND_USAGE = """
             Usage:
               Options:
-                quote fetch [--base <symbol> (-b)] [--quote <symbol> (-q)]
+                price get --asset <symbol> (-a) --currency <CUR> (-c) [--date <date> (-d)]
               Positional:
-                quote fetch <base-symbol> <quote-symbol>
+                price get <asset> <CUR> [--date <date>]
+            Uses the latest price on or before the date (default: today): set, imported or fetched.
+            Converts through the asset's own currency and the base currency.
             """ + HYBRID_USAGE_WARNING;
-    public static final String QUOTE_FETCH_COMMAND_HELP = QUOTE_FETCH_COMMAND_DESCRIPTION + "\n" + QUOTE_FETCH_COMMAND_USAGE;
-    public static final String QUOTE_FETCH_BASE_ARG_ERROR = "<base> is missing. Use --base <symbol> (-b) or pass it as the first positional argument.\n" + QUOTE_FETCH_COMMAND_USAGE;
-    public static final String QUOTE_FETCH_QUOTE_ARG_ERROR = "<quote> is missing. Use --quote <symbol> (-q) or pass it as the second positional argument.\n" + QUOTE_FETCH_COMMAND_USAGE;
+    public static final String PRICE_GET_COMMAND_HELP = PRICE_GET_COMMAND_DESCRIPTION + "\n" + PRICE_GET_COMMAND_USAGE;
+    public static final String PRICE_GET_ASSET_ARG_ERROR = "<asset> is missing. Use --asset <symbol> (-a) or pass it as the first positional argument.\n" + PRICE_GET_COMMAND_USAGE;
+    public static final String PRICE_GET_CURRENCY_ARG_ERROR = "<CUR> is missing. Use --currency <CUR> (-c) or pass it as the second positional argument.\n" + PRICE_GET_COMMAND_USAGE;
 
-    // quote refresh
-    public static final String QUOTE_REFRESH_COMMAND_DESCRIPTION = "Fetch the latest quote for every stored pair and update it";
-    public static final String QUOTE_REFRESH_COMMAND_USAGE = """
+    // price list
+    public static final String PRICE_LIST_COMMAND_DESCRIPTION = "List the newest price of everything your accounts hold, and what has none";
+    public static final String PRICE_LIST_COMMAND_USAGE = """
             Usage:
-              quote refresh""";
-    public static final String QUOTE_REFRESH_COMMAND_HELP = QUOTE_REFRESH_COMMAND_DESCRIPTION + "\n" + QUOTE_REFRESH_COMMAND_USAGE;
+              price list
+            Each asset in its currency and each currency in the base currency, with the price date
+            and where it came from (manual or fetched).""";
+    public static final String PRICE_LIST_COMMAND_HELP = PRICE_LIST_COMMAND_DESCRIPTION + "\n" + PRICE_LIST_COMMAND_USAGE;
 
-    // quote list
-    public static final String QUOTE_LIST_COMMAND_DESCRIPTION = "List all stored market quotes";
-    public static final String QUOTE_LIST_COMMAND_USAGE = """
+    // market sync
+    public static final String MARKET_SYNC_COMMAND_DESCRIPTION = "Fetch the missing daily rates of every currency you use";
+    public static final String MARKET_SYNC_COMMAND_USAGE = """
             Usage:
-              quote list""";
-    public static final String QUOTE_LIST_COMMAND_HELP = QUOTE_LIST_COMMAND_DESCRIPTION + "\n" + QUOTE_LIST_COMMAND_USAGE;
+              market sync
+            Fetches each currency in use (held, or pricing an asset you hold) against the base
+            currency, from its first transaction to today. Other prices are never fetched. Safe to
+            repeat; reports also run it when rates are out of date. Off with "market": {"offline": true}.""";
+    public static final String MARKET_SYNC_COMMAND_HELP = MARKET_SYNC_COMMAND_DESCRIPTION + "\n" + MARKET_SYNC_COMMAND_USAGE;
 
     // ─── Report commands ───────────────────────────────────────────────────────
 
@@ -290,9 +312,11 @@ public final class CommandConstants {
     public static final String REPORT_NW_COMMAND_USAGE = """
             Usage:
               Options:
-                report nw [--currency <currency> (-c)]
+                report nw [--currency <currency> (-c)] [--date <date> (-d)]
               Positional:
-                report nw [<currency>]
+                report nw [<currency>] [--date <date>]
+            Balances and prices as of --date (default: today). Foreign lines show the price date;
+            * marks prices older than a week.
             """ + HYBRID_USAGE_WARNING;
     public static final String REPORT_NW_COMMAND_HELP = REPORT_NW_COMMAND_DESCRIPTION + "\n" + REPORT_NW_COMMAND_USAGE;
 
@@ -386,9 +410,10 @@ public final class CommandConstants {
     public static final String HMC_INIT_COMMAND_USAGE = """
             Usage:
               Options:
-                hmc init [--account <name> (-a)] [--account-id <id> (-i)] --balance <amount> (-b)
+                hmc init [--account <name> (-a)] [--account-id <id> (-i)] --balance <amount> (-b) [--date <date> (-d)]
               Positional:
-                hmc init [<account-name>] [<balance>]
+                hmc init [<account-name>] [<balance>] [--date <date>]
+            The opening balance is booked on --date (default: today).
             """ + HYBRID_USAGE_WARNING;
     public static final String HMC_INIT_COMMAND_HELP = HMC_INIT_COMMAND_DESCRIPTION + "\n" + HMC_INIT_COMMAND_USAGE;
     public static final String HMC_INIT_BALANCE_ARG_ERROR = "<balance> is missing. Use --balance <amount> (-b) or pass it as the second positional argument.\n" + HMC_INIT_COMMAND_USAGE;
@@ -403,8 +428,9 @@ public final class CommandConstants {
               Positional:
                 setup [<code>]
             <code> is an ISO 4217 currency code; without it you are prompted.
-            The base currency is the default for reports. On an empty ledger, setup also creates
-            starter folders (Cash, Securities, Property, Debt) and income/expense accounts in it.
+            The base currency is the default for reports and the pivot for currency rates. On an empty
+            ledger, setup also creates starter folders (Cash, Securities, Property, Debt) and
+            income/expense accounts in it, including <CUR>:Fees.
             """ + HYBRID_USAGE_WARNING;
     public static final String SETUP_COMMAND_HELP = SETUP_COMMAND_DESCRIPTION + "\n" + SETUP_COMMAND_USAGE;
 
@@ -413,9 +439,10 @@ public final class CommandConstants {
     public static final String HMC_RECONCILE_COMMAND_USAGE = """
             Usage:
               Options:
-                hmc reconcile [--account <name> (-a)] [--account-id <id> (-i)] --actual <amount> (-c)
+                hmc reconcile [--account <name> (-a)] [--account-id <id> (-i)] --actual <amount> (-c) [--date <date> (-d)]
               Positional:
-                hmc reconcile [<account-name>] [<actual-amount>]
+                hmc reconcile [<account-name>] [<actual-amount>] [--date <date>]
+            Posts one adjustment so the balance on --date (default: today) equals <actual-amount>.
             """ + HYBRID_USAGE_WARNING;
     public static final String HMC_RECONCILE_COMMAND_HELP = HMC_RECONCILE_COMMAND_DESCRIPTION + "\n" + HMC_RECONCILE_COMMAND_USAGE;
     public static final String HMC_RECONCILE_ACTUAL_ARG_ERROR = "<actual> is missing. Use --actual <amount> (-c) or pass it as the second positional argument.\n" + HMC_RECONCILE_COMMAND_USAGE;
