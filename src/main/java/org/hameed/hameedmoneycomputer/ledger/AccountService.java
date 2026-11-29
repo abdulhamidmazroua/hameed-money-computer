@@ -21,23 +21,16 @@ import java.util.Optional;
 
 /**
  * Accounts and their balances: the account tree, opening balances and reconciliation adjustments.
- * Every asset held by a leaf gets three SYSTEM accounts, found by {@link SystemRole} ({@code <SYMBOL>:Opening Balance},
- * {@code ...:Balance Increase Adjustment}, {@code ...:Balance Decrease Adjustment}), as the counterpart of those
- * adjustments. Also tells the market which assets are in use, so only their prices are tracked.
+ * Every asset held by a leaf gets the SYSTEM accounts of {@link SystemRole} ({@code <SYMBOL>:Opening Balance}, ...)
+ * as the counterpart of those adjustments; the other role accounts (fees, taxes, dividends, interest) are created when
+ * first needed. Also tells the market which assets are in use, so only their prices are tracked.
  */
 @Service
 @RequiredArgsConstructor
 public class AccountService implements AssetUsage {
 
-    private static final Map<SystemRole, String> SYSTEM_ACCOUNT_NAMES = Map.of(
-            SystemRole.OPENING_BALANCE, "Opening Balance",
-            SystemRole.BALANCE_INCREASE, "Balance Increase Adjustment",
-            SystemRole.BALANCE_DECREASE, "Balance Decrease Adjustment");
-    private static final String FEES_ACCOUNT_NAME = "Fees";
-
     private final AccountStore accounts;
     private final TransactionStore transactions;
-    private final SourceSystemStore sources;
     private final AssetStore assets;
     private final List<AccountReferences> references;
     private final Ledger ledger;
@@ -100,9 +93,6 @@ public class AccountService implements AssetUsage {
         if (transactions.involvesAccount(id)) {
             throw new BusinessRuleException("Cannot delete account '" + name + "': it has related transactions. Reverse them instead; posted transactions are kept.");
         }
-        if (sources.isAnchoredTo(id)) {
-            throw new BusinessRuleException("Cannot delete account '" + name + "': it is anchored to a source system. Delete the source system first.");
-        }
         for (AccountReferences reference : references) {
             Optional<String> reason = reference.blockingReason(account);
             if (reason.isPresent()) {
@@ -151,25 +141,58 @@ public class AccountService implements AssetUsage {
                 .toList();
     }
 
-    /** The asset's default fees account ({@code <SYMBOL>:Fees}, EXPENSE), created on first use. */
-    Account feesAccount(Asset asset) {
-        Optional<Account> existing = accounts.findBySystemRole(asset.getId(), SystemRole.FEES);
+    /**
+     * The asset's account for {@code role} (e.g. {@code <SYMBOL>:Fees}), created on first use. An existing account of
+     * that name and type is adopted.
+     */
+    @Transactional
+    public AccountView roleAccount(long assetId, SystemRole role) {
+        Asset asset = assets.findById(assetId)
+                .orElseThrow(() -> new NotFoundException("Asset with ID " + assetId + " not found"));
+        return AccountView.from(roleAccount(asset, role));
+    }
+
+    Account roleAccount(Asset asset, SystemRole role) {
+        Optional<Account> existing = accounts.findBySystemRole(asset.getId(), role);
         if (existing.isPresent()) {
             return existing.get();
         }
-        String name = asset.getSymbol() + ":" + FEES_ACCOUNT_NAME;
-        Optional<Account> sameName = accounts.findByName(name);
+        if (role.isSystem()) {
+            return systemAccount(asset, role);
+        }
+        Optional<Account> sameName = accounts.findByName(roleAccountName(asset, role));
         if (sameName.isPresent()) {
             Account account = sameName.get();
-            if (account.getMasterType() != AccountType.EXPENSE || account.isFolder()
-                    || !account.getAsset().getId().equals(asset.getId())) {
-                throw new BusinessRuleException("'" + name + "' exists but is not an EXPENSE account in " + asset.getSymbol()
-                        + "; pass the fee account explicitly.");
+            if (!fitsRole(account, asset, role)) {
+                throw new BusinessRuleException("'" + account.getName() + "' exists but is not an " + role.accountType()
+                        + " account in " + asset.getSymbol() + "; name the account to use explicitly.");
             }
-            account.setSystemRole(SystemRole.FEES);
+            account.setSystemRole(role);
             return accounts.save(account);
         }
-        return create(new AccountCreateDto(FEES_ACCOUNT_NAME, AccountType.EXPENSE, null, asset.getId()), SystemRole.FEES);
+        return create(new AccountCreateDto(role.defaultName(), role.accountType(), null, asset.getId()), role);
+    }
+
+    /**
+     * The account that already plays {@code role} for {@code asset}, or that {@link #roleAccount} would adopt; empty
+     * when it would create one. Creates nothing.
+     */
+    public Optional<Account> findRoleAccount(Asset asset, SystemRole role) {
+        Optional<Account> existing = accounts.findBySystemRole(asset.getId(), role);
+        if (existing.isPresent() || role.isSystem()) {
+            return existing;
+        }
+        return accounts.findByName(roleAccountName(asset, role)).filter(a -> fitsRole(a, asset, role));
+    }
+
+    /** The name a role account gets when it is created, e.g. {@code USD:Fees}. */
+    public static String roleAccountName(Asset asset, SystemRole role) {
+        return asset.getSymbol() + ":" + role.defaultName();
+    }
+
+    private static boolean fitsRole(Account account, Asset asset, SystemRole role) {
+        return account.getMasterType() == role.accountType() && !account.isFolder()
+                && account.getAsset().getId().equals(asset.getId());
     }
 
     private Account create(AccountCreateDto newAccount, SystemRole role) {
@@ -214,10 +237,10 @@ public class AccountService implements AssetUsage {
     }
 
     private void createSystemAccounts(Asset asset) {
-        for (SystemRole role : List.of(SystemRole.OPENING_BALANCE, SystemRole.BALANCE_INCREASE, SystemRole.BALANCE_DECREASE)) {
-            if (accounts.findBySystemRole(asset.getId(), role).isEmpty()) {
+        for (SystemRole role : SystemRole.values()) {
+            if (role.isSystem() && accounts.findBySystemRole(asset.getId(), role).isEmpty()) {
                 accounts.save(Account.builder()
-                        .name(asset.getSymbol() + ":" + SYSTEM_ACCOUNT_NAMES.get(role))
+                        .name(roleAccountName(asset, role))
                         .masterType(AccountType.SYSTEM)
                         .asset(asset)
                         .systemRole(role)
@@ -249,6 +272,7 @@ public class AccountService implements AssetUsage {
                 .toAmount(amount)
                 .date(date)
                 .description(description)
+                .origin(TransactionOrigin.SYSTEM)
                 .build());
     }
 

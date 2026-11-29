@@ -1,8 +1,11 @@
 package org.hameed.hameedmoneycomputer.reporting;
 
-import org.hameed.hameedmoneycomputer.ingestion.SourceService;
 import org.hameed.hameedmoneycomputer.ledger.AccountType;
 import org.hameed.hameedmoneycomputer.ledger.AccountView;
+import org.hameed.hameedmoneycomputer.ledger.TransactionFilter;
+import org.hameed.hameedmoneycomputer.ledger.TransactionOrigin;
+import org.hameed.hameedmoneycomputer.ledger.TransactionService;
+import org.hameed.hameedmoneycomputer.ledger.TransactionView;
 import org.hameed.hameedmoneycomputer.support.IntegrationTest;
 import org.hameed.hameedmoneycomputer.support.LedgerFixture;
 import org.hameed.hameedmoneycomputer.support.TestSupportConfig;
@@ -28,7 +31,7 @@ class LedgerAndReportsTest extends IntegrationTest {
 
     @Autowired LedgerFixture ledger;
     @Autowired ReportService reports;
-    @Autowired SourceService sources;
+    @Autowired TransactionService transactions;
 
     AccountView bank;
     AccountView card;
@@ -59,9 +62,13 @@ class LedgerAndReportsTest extends IntegrationTest {
     }
 
     @Test
-    void manualEntrySourceIsSeeded() {
-        // Opening balances, reconciliation and manual transactions post with MANUAL_ENTRY; a fresh database has it.
-        assertTrue(sources.existsByCode(LedgerFixture.MANUAL));
+    void transactionsRecordTheirOrigin() {
+        // Opening balances are posted by the system; transactions you enter are manual.
+        List<TransactionView> intoBank = transactions.getTransactions(new TransactionFilter(null, null, bank.id(), null, null));
+        TransactionView opening = intoBank.stream().filter(t -> t.date().equals(LedgerFixture.OPENING_DATE)).findFirst().orElseThrow();
+        TransactionView earned = intoBank.stream().filter(t -> t.date().equals(LocalDate.of(2025, 11, 1))).findFirst().orElseThrow();
+        assertEquals(TransactionOrigin.SYSTEM, opening.origin());
+        assertEquals(TransactionOrigin.MANUAL, earned.origin());
     }
 
     @Test

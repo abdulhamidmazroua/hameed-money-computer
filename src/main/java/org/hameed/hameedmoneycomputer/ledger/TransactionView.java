@@ -22,7 +22,7 @@ public record TransactionView(
         Long feeForId,
         Long reversalOfId,
         Long reversedById,
-        String source,
+        TransactionOrigin origin,
         Instant createdAt
 ) {
     /** One side of the transaction, in that account's asset. */
@@ -39,7 +39,7 @@ public record TransactionView(
                 t.getFeeForId(),
                 t.getReversalOfId(),
                 reversedById,
-                t.getSourceSystem() == null ? null : t.getSourceSystem().getName(),
+                t.getOrigin(),
                 t.getCreatedAt());
     }
 

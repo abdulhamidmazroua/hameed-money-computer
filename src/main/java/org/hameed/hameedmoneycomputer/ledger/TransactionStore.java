@@ -17,8 +17,6 @@ public interface TransactionStore {
 
     long count();
 
-    boolean existsByExternalRef(String externalRefId);
-
     /** True when the account is on either side of any transaction. */
     boolean involvesAccount(long accountId);
 
@@ -37,6 +35,12 @@ public interface TransactionStore {
     Optional<LocalDate> firstDateForAsset(long assetId);
 
     List<Transaction> findByKind(TransactionKind kind);
+
+    /**
+     * Transactions that are neither reversals nor reversed, booked in [{@code from}, {@code to}], with {@code accountId}
+     * on the from side ({@code outflow}) or the to side. Used to find the transaction an imported record confirms.
+     */
+    List<Transaction> activeOnAccount(long accountId, boolean outflow, LocalDate from, LocalDate to);
 
     /** Fees charged on the transaction. */
     List<Transaction> findFeesFor(long transactionId);

@@ -393,17 +393,20 @@ public final class CommandConstants {
     // ─── System commands ───────────────────────────────────────────────────────
 
     // rule add
-    public static final String RULE_ADD_COMMAND_DESCRIPTION = "Add a transaction ingestion rule";
+    public static final String RULE_ADD_COMMAND_DESCRIPTION = "Add an ingestion rule: records matching a pattern go to an account";
     public static final String RULE_ADD_COMMAND_USAGE = """
             Usage:
               Options:
-                rule add --pattern <regex> (-p) --target <account-id> (-t)
+                rule add --pattern <regex> (-p) --target <account> (-t)
               Positional:
-                rule add <pattern> <target-id>
+                rule add <pattern> <account>
+            The pattern is a case-insensitive regular expression, looked for in a record's description and
+            its merchant. Rules are tried newest first, after the counter_account column, matching
+            transactions and your history.
             """ + HYBRID_USAGE_WARNING;
     public static final String RULE_ADD_COMMAND_HELP = RULE_ADD_COMMAND_DESCRIPTION + "\n" + RULE_ADD_COMMAND_USAGE;
     public static final String RULE_ADD_PATTERN_ARG_ERROR = "<pattern> is missing. Use --pattern <regex> (-p) or pass it as the first positional argument.\n" + RULE_ADD_COMMAND_USAGE;
-    public static final String RULE_ADD_TARGET_ARG_ERROR = "<target> is missing. Use --target <account-id> (-t) or pass it as the second positional argument.\n" + RULE_ADD_COMMAND_USAGE;
+    public static final String RULE_ADD_TARGET_ARG_ERROR = "<account> is missing. Use --target <account> (-t) or pass it as the second positional argument.\n" + RULE_ADD_COMMAND_USAGE;
 
     // hmc init
     public static final String HMC_INIT_COMMAND_DESCRIPTION = "Post an opening balance to an account";
@@ -458,6 +461,14 @@ public final class CommandConstants {
                 hmc db backup""";
     public static final String HMC_DB_BACKUP_COMMAND_HELP = HMC_DB_BACKUP_COMMAND_DESCRIPTION + "\n" + HMC_DB_BACKUP_COMMAND_USAGE;
 
+    // help
+    public static final String BUILT_IN_GROUP = "Built-In Commands";
+    public static final String HELP_COMMAND_DESCRIPTION = "Display help about available commands";
+    public static final String HELP_COMMAND_HELP = HELP_COMMAND_DESCRIPTION + "\n" + """
+            Usage:
+              help              list the commands
+              help <command>    show how to use one, e.g. help ingest file""";
+
     // info
     public static final String INFO_COMMAND_DESCRIPTION = "Show the financial data pipeline guide";
     public static final String INFO_COMMAND_USAGE = """
@@ -465,178 +476,91 @@ public final class CommandConstants {
               info""";
     public static final String INFO_COMMAND_HELP = INFO_COMMAND_DESCRIPTION + "\n" + INFO_COMMAND_USAGE;
 
-    // ─── Source commands ────────────────────────────────────────────────────────
-
-    public static final String SOURCE_CODE_ARG = "code";
-    public static final String SOURCE_NAME_ARG = "name";
-    public static final String SOURCE_FILE_ARG = "file";
-    public static final String SOURCE_ACCOUNT_ARG = "account";
-
-    // source list
-    public static final String SOURCE_LIST_COMMAND_DESCRIPTION = "List all source systems";
-    public static final String SOURCE_LIST_COMMAND_USAGE = """
-            Usage:
-              source list""";
-    public static final String SOURCE_LIST_COMMAND_HELP = SOURCE_LIST_COMMAND_DESCRIPTION + "\n" + SOURCE_LIST_COMMAND_USAGE;
-
-    // source show
-    public static final String SOURCE_SHOW_COMMAND_DESCRIPTION = "Show source system details";
-    public static final String SOURCE_SHOW_COMMAND_USAGE = """
-            Usage:
-              Options:
-                source show --code <code> (-c)
-              Positional:
-                source show <code>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String SOURCE_SHOW_COMMAND_HELP = SOURCE_SHOW_COMMAND_DESCRIPTION + "\n" + SOURCE_SHOW_COMMAND_USAGE;
-    public static final String SOURCE_SHOW_CODE_ARG_ERROR = "<code> is missing. Use --code <code> (-c) or pass it as the first positional argument.\n" + SOURCE_SHOW_COMMAND_USAGE;
-
-    // source add
-    public static final String SOURCE_ADD_COMMAND_DESCRIPTION = "Add a new source system (detects format from CSV if --file provided)";
-    public static final String SOURCE_ADD_COMMAND_USAGE = """
-            Usage:
-              Options:
-                source add --name <name> (-n) --code <code> (-c) [--file <path> (-f)]
-                           [--account <id> (-a)]
-              Positional:
-                source add <name> <code> [--file <path>] [--account <id>]
-            (With --file, detects CSV format via LLM. Without, creates a bare source.)
-            """ + HYBRID_USAGE_WARNING;
-    public static final String SOURCE_ADD_COMMAND_HELP = SOURCE_ADD_COMMAND_DESCRIPTION + "\n" + SOURCE_ADD_COMMAND_USAGE;
-    public static final String SOURCE_ADD_NAME_ARG_ERROR = "<name> is missing. Use --name <name> (-n) or pass it as the first positional argument.\n" + SOURCE_ADD_COMMAND_USAGE;
-    public static final String SOURCE_ADD_CODE_ARG_ERROR = "<code> is missing. Use --code <code> (-c) or pass it as the second positional argument.\n" + SOURCE_ADD_COMMAND_USAGE;
-    public static final String SOURCE_ADD_EXISTS_ERROR = "Source system code already exists: %s.\n" + SOURCE_ADD_COMMAND_USAGE;
-
-    // source remove
-    public static final String SOURCE_REMOVE_COMMAND_DESCRIPTION = "Remove a source system";
-    public static final String SOURCE_REMOVE_COMMAND_USAGE = """
-            Usage:
-              Options:
-                source remove --code <code> (-c)
-              Positional:
-                source remove <code>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String SOURCE_REMOVE_COMMAND_HELP = SOURCE_REMOVE_COMMAND_DESCRIPTION + "\n" + SOURCE_REMOVE_COMMAND_USAGE;
-    public static final String SOURCE_REMOVE_CODE_ARG_ERROR = "<code> is missing. Use --code <code> (-c) or pass it as the first positional argument.\n" + SOURCE_REMOVE_COMMAND_USAGE;
-
-    // source update-account
-    public static final String SOURCE_UPDATE_ACCOUNT_COMMAND_DESCRIPTION = "Update the anchored account for a source system";
-    public static final String SOURCE_UPDATE_ACCOUNT_COMMAND_USAGE = """
-            Usage:
-              Options:
-                source update-account --code <code> (-c) --account <id> (-a)
-              Positional:
-                source update-account <code> <account-id>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String SOURCE_UPDATE_ACCOUNT_COMMAND_HELP = SOURCE_UPDATE_ACCOUNT_COMMAND_DESCRIPTION + "\n" + SOURCE_UPDATE_ACCOUNT_COMMAND_USAGE;
-    public static final String SOURCE_UPDATE_ACCOUNT_CODE_ARG_ERROR = "<code> is missing. Use --code <code> (-c) or pass it as the first positional argument.\n" + SOURCE_UPDATE_ACCOUNT_COMMAND_USAGE;
-    public static final String SOURCE_UPDATE_ACCOUNT_ACCOUNT_ARG_ERROR = "<account> is missing. Use --account <id> (-a) or pass it as the second positional argument.\n" + SOURCE_UPDATE_ACCOUNT_COMMAND_USAGE;
-
-    // source update-format
-    public static final String SOURCE_UPDATE_FORMAT_COMMAND_DESCRIPTION = "LLM-detect and update the format config for a source system";
-    public static final String SOURCE_UPDATE_FORMAT_COMMAND_USAGE = """
-            Usage:
-              Options:
-                source update-format --code <code> (-c) --file <path> (-f)
-              Positional:
-                source update-format <code> <file-path>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String SOURCE_UPDATE_FORMAT_COMMAND_HELP = SOURCE_UPDATE_FORMAT_COMMAND_DESCRIPTION + "\n" + SOURCE_UPDATE_FORMAT_COMMAND_USAGE;
-    public static final String SOURCE_UPDATE_FORMAT_CODE_ARG_ERROR = "<code> is missing. Use --code <code> (-c) or pass it as the first positional argument.\n" + SOURCE_UPDATE_FORMAT_COMMAND_USAGE;
-    public static final String SOURCE_UPDATE_FORMAT_FILE_ARG_ERROR = "<file> is missing. Use --file <path> (-f) or pass it as the second positional argument.\n" + SOURCE_UPDATE_FORMAT_COMMAND_USAGE;
-
     // ─── Ingest commands ───────────────────────────────────────────────────────
 
-    // ingest parse
-    public static final String INGEST_PARSE_COMMAND_DESCRIPTION = "Parse a CSV file into a staging session with auto-classification";
-    public static final String INGEST_PARSE_COMMAND_USAGE = """
+    // ingest file
+    public static final String INGEST_FILE_COMMAND_DESCRIPTION = "Stage a canonical CSV file as a pending import (nothing is posted yet)";
+    public static final String INGEST_FILE_COMMAND_USAGE = """
             Usage:
               Options:
-                ingest parse --source <code> (-s) --file-path <path> (-f)
+                ingest file --file <path> (-f) --account <name> (-a)
               Positional:
-                ingest parse <source-code> <file-path>
+                ingest file <path> <account>
+            <account> is the account the file reports on: a leaf (e.g. "<CUR>:Bank"), or the folder of an
+            institution's accounts (e.g. "Broker"; each row goes to the leaf holding its asset or currency).
+            The file's header names these columns, in any order:
+              date,type,asset,quantity,amount,currency,fee,reference,description,counter_account
+            Types: cash, dividend, interest, tax, fee, transfer_in, transfer_out, buy, sell, fx, balance.
+            Amounts and quantities are signed from the account's side (negative = out); fee is extra, never
+            inside amount. A balance row states the balance at the end of its day; posting checks it.
+            Every row is validated first; one bad row imports nothing. The import is staged as pending:
+            review it, assign what needs an account, then `ingest post <id>`.
             """ + HYBRID_USAGE_WARNING;
-    public static final String INGEST_PARSE_COMMAND_HELP = INGEST_PARSE_COMMAND_DESCRIPTION + "\n" + INGEST_PARSE_COMMAND_USAGE;
-    public static final String INGEST_PARSE_SOURCE_ARG_ERROR = "<source> is missing. Use --source <code> (-s) or pass it as the first positional argument.\n" + INGEST_PARSE_COMMAND_USAGE;
-    public static final String INGEST_PARSE_FILE_ARG_ERROR = "<file-path> is missing. Use --file-path <path> (-f) or pass it as the second positional argument.\n" + INGEST_PARSE_COMMAND_USAGE;
+    public static final String INGEST_FILE_COMMAND_HELP = INGEST_FILE_COMMAND_DESCRIPTION + "\n" + INGEST_FILE_COMMAND_USAGE;
+    public static final String INGEST_FILE_FILE_ARG_ERROR = "<path> is missing. Use --file <path> (-f) or pass it as the first positional argument.\n" + INGEST_FILE_COMMAND_USAGE;
+    public static final String INGEST_FILE_ACCOUNT_ARG_ERROR = "<account> is missing. Use --account <name> (-a) or pass it as the second positional argument.\n" + INGEST_FILE_COMMAND_USAGE;
 
-    // ingest sessions
-    public static final String INGEST_SESSIONS_COMMAND_DESCRIPTION = "List all staging sessions";
-    public static final String INGEST_SESSIONS_COMMAND_USAGE = """
+    // ingest list
+    public static final String INGEST_LIST_COMMAND_DESCRIPTION = "List imports: pending, posted and undone";
+    public static final String INGEST_LIST_COMMAND_HELP = INGEST_LIST_COMMAND_DESCRIPTION + "\n" + """
             Usage:
-              ingest sessions""";
-    public static final String INGEST_SESSIONS_COMMAND_HELP = INGEST_SESSIONS_COMMAND_DESCRIPTION + "\n" + INGEST_SESSIONS_COMMAND_USAGE;
+              ingest list""";
 
     // ingest review
-    public static final String INGEST_REVIEW_COMMAND_DESCRIPTION = "View staged rows in a session";
+    public static final String INGEST_REVIEW_COMMAND_DESCRIPTION = "Show an import's records by merchant and what posting will do";
     public static final String INGEST_REVIEW_COMMAND_USAGE = """
             Usage:
-              Options:
-                ingest review --session <id> (-n) [--status <status> (-s)] [--unmatched (-u)]
-              Positional:
-                ingest review <session-id>
-            """ + HYBRID_USAGE_WARNING;
+              ingest review <import-id>
+              ingest review --id <import-id> (-i)
+            Records are grouped by merchant, with the account each goes to and how it was found:
+              column    the counter_account column of the file
+              match     a transaction already in the ledger that the record confirms
+              role      the type's account (<CUR>:Dividends, <CUR>:Interest, <CUR>:Taxes, <CUR>:Fees)
+              history   where you sent this merchant before
+              rule      a rule (`rule add`)
+              assigned  you chose it (`ingest assign`)
+            "confirms #12" means the record is already in the ledger as transaction 12 (e.g. the other
+            side of a transfer): nothing new is posted for it. Balance checks compare what the source
+            states with what the ledger will hold, counting each record on the source's date.""";
     public static final String INGEST_REVIEW_COMMAND_HELP = INGEST_REVIEW_COMMAND_DESCRIPTION + "\n" + INGEST_REVIEW_COMMAND_USAGE;
-    public static final String INGEST_REVIEW_SESSION_ARG_ERROR = "<session> is missing. Use --session <id> (-n) or pass it as the first positional argument.\n" + INGEST_REVIEW_COMMAND_USAGE;
-    public static final String INGEST_REVIEW_NO_ROWS = "No rows to show.";
-    public static final String INGEST_REVIEW_INVALID_STATUS = "Invalid status: %s. Valid values: PENDING, CLASSIFIED, APPLIED, DUPLICATE, DISCARDED";
 
-    // ingest apply
-    public static final String INGEST_APPLY_COMMAND_DESCRIPTION = "Commit classified rows from a session to the ledger";
-    public static final String INGEST_APPLY_COMMAND_USAGE = """
+    // ingest assign
+    public static final String INGEST_ASSIGN_COMMAND_DESCRIPTION = "Choose the account for records of a pending import";
+    public static final String INGEST_ASSIGN_COMMAND_USAGE = """
             Usage:
-              Options:
-                ingest apply --session <id> (-n)
-              Positional:
-                ingest apply <session-id>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String INGEST_APPLY_COMMAND_HELP = INGEST_APPLY_COMMAND_DESCRIPTION + "\n" + INGEST_APPLY_COMMAND_USAGE;
-    public static final String INGEST_APPLY_SESSION_ARG_ERROR = "<session> is missing. Use --session <id> (-n) or pass it as the first positional argument.\n" + INGEST_APPLY_COMMAND_USAGE;
+              ingest assign --id <import-id> (-i) --merchant <merchant> (-m) --to <account> (-t)
+              ingest assign --id <import-id> (-i) --line <n> (-l) --to <account> (-t)
+            --merchant assigns every record of that merchant (as `ingest review` shows it); --line one record.
+            Once posted, later imports send the merchant to the same account; `rule add` covers patterns.""";
+    public static final String INGEST_ASSIGN_COMMAND_HELP = INGEST_ASSIGN_COMMAND_DESCRIPTION + "\n" + INGEST_ASSIGN_COMMAND_USAGE;
+    public static final String INGEST_ASSIGN_TO_ARG_ERROR = "<account> is missing. Use --to <account> (-t).\n" + INGEST_ASSIGN_COMMAND_USAGE;
+
+    // ingest post
+    public static final String INGEST_POST_COMMAND_DESCRIPTION = "Post a pending import to the ledger";
+    public static final String INGEST_POST_COMMAND_HELP = INGEST_POST_COMMAND_DESCRIPTION + "\n" + """
+            Usage:
+              ingest post <import-id>
+              ingest post --id <import-id> (-i)
+            Refused while any record needs an account or any balance check disagrees; then nothing is posted.""";
+
+    // ingest undo
+    public static final String INGEST_UNDO_COMMAND_DESCRIPTION = "Undo a posted import";
+    public static final String INGEST_UNDO_COMMAND_HELP = INGEST_UNDO_COMMAND_DESCRIPTION + "\n" + """
+            Usage:
+              ingest undo <import-id>
+              ingest undo --id <import-id> (-i)
+            Reverses the transactions only this import confirmed. Transactions entered by hand, or confirmed
+            by another import too, stay. The file can then be imported again.""";
 
     // ingest discard
-    public static final String INGEST_DISCARD_COMMAND_DESCRIPTION = "Discard a session or a specific row";
-    public static final String INGEST_DISCARD_COMMAND_USAGE = """
+    public static final String INGEST_DISCARD_COMMAND_DESCRIPTION = "Drop a pending import";
+    public static final String INGEST_DISCARD_COMMAND_HELP = INGEST_DISCARD_COMMAND_DESCRIPTION + "\n" + """
             Usage:
-              Options:
-                ingest discard --session <id> (-n) [--row <index> (-r)]
-              Positional:
-                ingest discard <session-id> [<row-index>]
-            """ + HYBRID_USAGE_WARNING;
-    public static final String INGEST_DISCARD_COMMAND_HELP = INGEST_DISCARD_COMMAND_DESCRIPTION + "\n" + INGEST_DISCARD_COMMAND_USAGE;
-    public static final String INGEST_DISCARD_SESSION_ARG_ERROR = "<session> is missing. Use --session <id> (-n) or pass it as the first positional argument.\n" + INGEST_DISCARD_COMMAND_USAGE;
+              ingest discard <import-id>
+              ingest discard --id <import-id> (-i)""";
 
-    // ingest edit
-    public static final String INGEST_EDIT_COMMAND_DESCRIPTION = "Edit a field on a staged row";
-    public static final String INGEST_EDIT_COMMAND_USAGE = """
-            Usage:
-              Options:
-                ingest edit --session <id> (-n) --row <index> (-r) --field <name> (-f) --value <new-value> (-v)
-              Fields:
-                account      — set override account (by ID or name)
-                description  — set override description
-                amount       — set override amount
-                status       — set status (PENDING, CLASSIFIED, DISCARDED)
-                notes        — set user notes
-              Positional:
-                ingest edit <session-id> <row-index> <field> <value>
-            """ + HYBRID_USAGE_WARNING;
-    public static final String INGEST_EDIT_COMMAND_HELP = INGEST_EDIT_COMMAND_DESCRIPTION + "\n" + INGEST_EDIT_COMMAND_USAGE;
-    public static final String INGEST_EDIT_SESSION_ARG_ERROR = "<session> is missing. Use --session <id> (-n) or pass it as the first positional argument.\n" + INGEST_EDIT_COMMAND_USAGE;
-    public static final String INGEST_EDIT_ROW_ARG_ERROR = "<row> is missing. Use --row <index> (-r) or pass it as the second positional argument.\n" + INGEST_EDIT_COMMAND_USAGE;
-    public static final String INGEST_EDIT_FIELD_ARG_ERROR = "<field> is missing. Use --field <name> (-f) or pass it as the third positional argument.\n" + INGEST_EDIT_COMMAND_USAGE;
-    public static final String INGEST_EDIT_VALUE_ARG_ERROR = "<value> is missing. Use --value <new-value> (-v) or pass it as the fourth positional argument.\n" + INGEST_EDIT_COMMAND_USAGE;
-
-    // ─── Convert command ──────────────────────────────────────────────────────
-
-    public static final String CONVERT_COMMAND_DESCRIPTION = "Convert any bank statement (PDF, image, text, XLS) to CSV via LLM";
-    public static final String CONVERT_COMMAND_USAGE = """
-            Usage:
-              Options:
-                convert --input <path> (-i) [--output <path> (-o)]
-              Positional:
-                convert <input-file> [<output-file>]
-            (Input: any format — PDF, image, XLS, HTML, raw text. Output: CSV ready for source add --file / source update-format.)
-            """ + HYBRID_USAGE_WARNING;
-    public static final String CONVERT_COMMAND_HELP = CONVERT_COMMAND_DESCRIPTION + "\n" + CONVERT_COMMAND_USAGE;
-    public static final String CONVERT_INPUT_ARG_ERROR = "<input> is missing. Use --input <path> (-i) or pass it as the first positional argument.\n" + CONVERT_COMMAND_USAGE;
+    public static final String IMPORT_ID_ARG_ERROR = "<import-id> is missing. Pass it as the first positional argument or with --id <id> (-i); `ingest list` shows them.";
+    public static final String MERCHANT_ARG = "merchant";
+    public static final String LINE_ARG = "line";
+    public static final String TO_ARG = "to";
 }

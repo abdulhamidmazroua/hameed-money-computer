@@ -20,8 +20,6 @@ import java.util.List;
 @TestComponent
 public class LedgerFixture {
 
-    public static final String MANUAL = "MANUAL_ENTRY";
-
     /** Opening balances made by {@link #assetWithOpening(String, String, String)} are booked on this day. */
     public static final LocalDate OPENING_DATE = LocalDate.of(2025, 10, 1);
 

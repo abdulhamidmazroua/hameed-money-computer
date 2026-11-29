@@ -50,8 +50,8 @@ class JpaTransactionStore implements TransactionStore {
     }
 
     @Override
-    public boolean existsByExternalRef(String externalRefId) {
-        return repository.existsByExternalRefId(externalRefId);
+    public List<Transaction> activeOnAccount(long accountId, boolean outflow, LocalDate from, LocalDate to) {
+        return repository.findActiveOnAccount(accountId, outflow, from, to);
     }
 
     @Override

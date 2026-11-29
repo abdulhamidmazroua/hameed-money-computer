@@ -1,6 +1,6 @@
 # Hameed Money Computer (HMC)
 
-A private, double-entry personal finance engine. Ingest bank statements, classify transactions, and generate multi-currency reports — from the command line today, with desktop and mobile clients planned.
+A private, double-entry personal finance engine. Import what your banks and brokers report, classify it, and generate multi-currency reports — from the command line today, with desktop and mobile clients planned.
 
 Built with **Spring Boot 4 + Spring Shell 4 + GraalVM 25**, powered by **SQLite**.
 
@@ -12,9 +12,9 @@ Built with **Spring Boot 4 + Spring Shell 4 + GraalVM 25**, powered by **SQLite*
 - [Quick Start](#quick-start)
 - [Setup](#setup)
 - [Core Concepts](#core-concepts)
-- [The Ingestion Pipeline](#the-ingestion-pipeline)
-- [Ingestion Rules](#ingestion-rules)
-- [Walkthrough](#walkthrough-import-a-bank-statement-end-to-end)
+- [Imports](#imports)
+- [Classification and Rules](#classification-and-rules)
+- [Walkthrough](#walkthrough-a-bank-and-a-broker-end-to-end)
 - [Command Reference](#command-reference)
 - [Project Structure](#project-structure)
 
@@ -28,34 +28,35 @@ Built with **Spring Boot 4 + Spring Shell 4 + GraalVM 25**, powered by **SQLite*
 
 | Capability | How it works |
 |------------|-------------|
-| **Import bank statements** | Convert any format (PDF, image, XLS) to CSV, parse using a configurable layout, then auto-classify every row with regex rules + LLM |
-| **Learn from corrections** | Every applied transaction auto-creates a regex rule so future imports from the same source get smarter |
+| **Import banks and brokers** | Every source becomes the same canonical events (the canonical CSV today; per-bank profiles and broker adapters next). Each row is validated, matched against the ledger and classified before anything is posted |
+| **Learn from your decisions** | The account you give a merchant is used for it in later imports; `rule add` covers patterns. No AI |
 | **Multi-currency, as of any date** | Every asset is priced in a currency: prices you set or import, and fetched currency rates; reports value everything in any currency on any date and flag stale prices |
 | **History is never rewritten** | Fees are their own expense entries; mistakes are cancelled with reversal entries instead of edits |
-| **Idempotent imports** | SHA-256 hashing prevents duplicate transactions no matter how many times you run the same file |
+| **Imports never duplicate** | Each record confirms the transaction it reports: a re-import skips it, and a transfer your bank and your broker both report is one transaction |
+| **Balances checked on import** | Balances the source states must agree with the ledger before anything is posted |
 | **Hierarchical accounts** | Folders organize your accounts (Checking, Groceries, Salary); only leaf accounts hold assets and appear in transactions |
 
 ### Architecture
 
 ```
-┌─────────────┐     ┌────────────────┐     ┌───────────────┐
-│  LLM Proxy  │     │  Rules Engine  │     │ As-of Oracle  │
-│  (convert,  │◄───►│  (classify +   │◄───►│ (daily prices,│
-│   classify) │     │   auto-learn)  │     │ as-of a date) │
-└─────────────┘     └────────────────┘     └───────────────┘
-                          │                        │
-                     ┌────▼────────────────────────▼─────┐
-                     │         SQLite Ledger              │
-                     │  (assets, accounts, transactions,  │
-                     │   source_systems, prices,          │
-                     │   ingestion_rules, staging tables) │
-                     └───────────────────────────────────┘
+┌────────────────┐     ┌───────────────────┐     ┌────────────────┐
+│    Sources     │     │    Import core    │     │  As-of Oracle  │
+│ (canonical CSV;│────►│ (validate, match, │     │ (daily prices, │
+│ profiles next) │     │ classify, check)  │     │  as of a date) │
+└────────────────┘     └─────────┬─────────┘     └───────┬────────┘
+                                 │                       │
+                       ┌─────────▼───────────────────────▼──┐
+                       │           SQLite Ledger            │
+                       │  (assets, accounts, transactions,  │
+                       │   prices, imports, import_records, │
+                       │   ingestion_rules)                 │
+                       └────────────────────────────────────┘
 ```
 
 The system has three pillars:
 
-1. **Ingestion Pipeline** (`convert` → `source add` → `ingest parse` → `ingest apply`) — takes raw bank data and produces classified ledger entries
-2. **Rules Engine** — regex patterns match descriptions to accounts; runs before LLM for speed; auto-creates new rules on every apply
+1. **Imports** (`ingest file` → `ingest review` → `ingest assign` → `ingest post`) — turn what a source reports into validated, classified ledger entries, confirming what the ledger already holds
+2. **Classification** — the file's `counter_account`, a transaction the record confirms, the type's role account, your history, then regex rules
 3. **As-of Oracle** — daily prices (set or imported by you, and fetched currency rates) convert any asset to any currency on a given date: asset → its currency → base currency → target
 
 ### Account model
@@ -93,11 +94,12 @@ report nw <OTHER> --date 31-12-2025
 report income
 report cashflow this-year
 
-# 6. Import a bank statement
-source add --name "My Bank" --code MY_BANK --file statement.csv   # register source
-ingest parse MY_BANK statement.csv                                # parse + auto-classify
-ingest review --session 1                                         # view results
-ingest apply --session 1                                          # commit to ledger
+# 6. Import what your bank reports (a canonical CSV: `help ingest file` shows the columns)
+account init --name "Bank" --asset <CUR> --balance 1000 --date 31-10-2026
+ingest file nov.csv "<CUR>:Bank"       # validated and staged as pending import 1
+ingest review 1                        # where each record goes, and the balance checks
+ingest assign --id 1 --merchant carrefour --to "<CUR>:Groceries"
+ingest post 1                          # `ingest undo 1` takes it back
 ```
 
 ---
@@ -107,14 +109,6 @@ ingest apply --session 1                                          # commit to le
 ### Prerequisites
 
 - **GraalVM 25+** with `native-image` — `sdk install java 25.0.2-graalce`
-- **Python 3** with OCR packages (for PDF/image conversion):
-
-  ```bash
-  pip install pypdf pytesseract pdf2image openpyxl Pillow
-  brew install tesseract          # macOS only
-  ```
-
-  The `convert` command works without these for `.csv` and `.txt` files.
 
 ### Installation
 
@@ -143,12 +137,8 @@ Full example with all options:
     "fx": "frankfurter",
     "staleAfterDays": 31
   },
-  "llm": {
-    "provider": "ollama",
-    "model": "llama3",
-    "baseUrl": "http://localhost:11434/api/chat",
-    "apiKey": "",
-    "classifyPrompt": "Your custom prompt for transaction classification"
+  "ingestion": {
+    "matchDays": 3
   }
 }
 ```
@@ -160,28 +150,9 @@ Full example with all options:
 | `market.offline` | No | `true`: never fetch currency rates; use stored prices (default: `false`) |
 | `market.fx` | No | Currency-rate provider, the only market data HMC fetches (default: `"frankfurter"`) |
 | `market.staleAfterDays` | No | Reports mark prices more than this many days older than the report date with `*` (default: `31`) |
-| `llm` | No | Omit to disable LLM features |
-| `llm.provider` | Yes* | `"ollama"`, `"openai"`, `"claude"`, or `"gemini"` |
-| `llm.model` | No | Defaults per provider (see table) |
-| `llm.baseUrl` | Yes | **Full endpoint URL** for the provider |
-| `llm.apiKey` | No | Required for `openai`, `claude`, `gemini` |
-| `llm.classifyPrompt` | No | Custom prompt override for classification |
+| `ingestion.matchDays` | No | How many days apart an imported record and the transaction it confirms may be, e.g. a transfer your bank and your broker book on different days (default: `3`) |
 
-| Provider | Default Model | Example `baseUrl` |
-|----------|--------------|-------------------|
-| `ollama` | `llama3` | `http://localhost:11434/api/chat` |
-| `openai` | `gpt-4o-mini` | `https://api.openai.com/v1/chat/completions` |
-| `claude` | `claude-3-haiku-20240307` | `https://api.anthropic.com/v1/messages` |
-| `gemini` | `gemini-2.0-flash` | `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent` |
-
-> `baseUrl` is used as-is. You control the model by embedding it in the URL. The `model` field is also sent in the request body for providers that require it.
-
-Currency rates need no API key.
-
-**Without `llm` section:**
-- `ingest parse` uses regex rules only (no LLM classification)
-- `convert` will not work
-- `source add --file` / `source update-format` cannot auto-detect format
+No API keys are needed: currency rates come from a free public source.
 
 ### Database backup
 
@@ -236,9 +207,9 @@ The kind of a transaction follows from its two accounts; you never choose it:
 - Within one asset both amounts are equal. A fee is never folded into them: `--fee <n>` records it as its own expense, paid by the asset/liability side, to `<CUR>:Fees` (or `--fee-account`).
 - Posted transactions are never edited or deleted. `transaction reverse <id>` books a mirror entry on the original date (and reverses its fees), so balances and reports for that day no longer include it; then record the correct one. A transaction can be reversed once.
 
-### Idempotency
+### Imports Never Duplicate
 
-Every transaction gets an `external_ref_id` — a SHA-256 hash of `sourceSystemCode|date|description|amount`. Running `ingest parse` multiple times on the same file produces **zero duplicates**.
+Every imported record has an identity in its account: the source's `reference` when it gives one, otherwise a hash of the row plus its occurrence that day, so two identical coffees on the same day stay two. A record that an earlier import posted is skipped, and the same file is refused while an import of it is pending or posted. A movement that two sources report (your bank's transfer out, your broker's deposit) is one transaction: the second import confirms it instead of posting it again.
 
 ### Prices and Multi-Currency Valuation
 
@@ -270,159 +241,149 @@ Dates are ISO (`yyyy-MM-dd`) and prices plain decimals. The file is checked as a
 
 ---
 
-## The Ingestion Pipeline
+## Imports
 
-The core workflow is a four-step pipeline:
+Every source — a bank file, a broker report, later an API — becomes **canonical events**, and one core validates, matches, classifies and checks them the same way for every source. Today HMC reads the **canonical CSV**; per-bank profiles (CSV, XLSX) and a broker adapter come next and produce the same events. HMC never guesses: no AI runs at import time.
 
 ```
-convert ──► source add ──► ingest parse ──► ingest apply
-                    ▲                        │
-                    │                        ▼
-              source update-format    auto-creates rules
+ingest file ──► ingest review ──► ingest assign ──► ingest post ──► (ingest undo)
+ validate,       where each         an account        only when every record has
+ dedupe,         record goes,       for what          an account and every
+ match           balance checks     waits             balance check holds
 ```
 
-### 1. `convert` — Normalise any format to CSV
+### The canonical CSV
 
-Converts PDFs, images, XLS files, or raw text into clean CSV via LLM. Skips this step if your data is already CSV.
-
-```bash
-convert ~/Downloads/statement.pdf
-convert ~/Downloads/statement.xls --output cleaned.csv
+```csv
+date,type,asset,quantity,amount,currency,fee,reference,description,counter_account
+2026-11-02,cash,,,-1250.50,<CUR>,,TRX88123,CARREFOUR 1234,
+2026-11-03,cash,,,60000.00,<CUR>,,,SALARY NOV,<CUR>:Salary
+2026-11-30,balance,,,48210.75,<CUR>,,,Closing balance,
 ```
 
-### 2. `source add` / `source update-format` — Register a source system
+| Column | Rule |
+|--------|------|
+| `date` | ISO `yyyy-MM-dd` |
+| `type` | `cash`, `dividend`, `interest`, `tax`, `fee`, `transfer_in`, `transfer_out`, `buy`, `sell`, `fx`, `balance` |
+| `asset`, `quantity` | A quantity of an asset (shares, units); on a dividend or tax, `asset` names the holding that paid |
+| `amount`, `currency` | Money. Amounts and quantities are **signed from the account's side**: negative = out |
+| `fee` | Charged on top of `amount`, never inside it; posted as its own expense |
+| `reference` | The source's id for the row, when it has one; the most reliable identity |
+| `description` | The source's text; its letters are the **merchant** used for review and history |
+| `counter_account` | Optional: the other side, by account name |
 
-Each bank or platform is a **source system** with a format config that tells the parser where to find dates, descriptions, and amounts in the CSV.
+The header names the columns in any order. Every row is validated before anything is stored; one bad row imports nothing, and every problem is listed by line.
 
-```bash
-# Register with auto-detection (CSV only)
-source add --name "My Bank" --code MY_BANK --file statement.csv
+| Type | Posts as |
+|------|----------|
+| `cash`, `transfer_in`, `transfer_out` | To the other side found by classification: expense, income or transfer |
+| `dividend`, `interest` | Income from `<CUR>:Dividends` / `<CUR>:Interest` |
+| `tax`, `fee` | Expense to `<CUR>:Taxes` / `<CUR>:Fees` |
+| `buy`, `sell` | Exchange between the cash and the asset, both in the source's accounts, plus the fee |
+| `fx` | Exchange between two currencies of the source, plus the fee |
+| `balance` | Nothing: the balance at the end of that day, checked before posting |
 
-# Or create a bare source and detect format later
-source add --name "Credit Card" --code CREDIT_CARD
-source update-format CREDIT_CARD --file card.csv
-```
+Role accounts (`<CUR>:Dividends`, `<CUR>:Interest`, `<CUR>:Taxes`, `<CUR>:Fees`) are created on first use in the movement's currency; an existing account of that name is used. `counter_account` overrides them.
 
-### 3. `ingest parse` — Parse + auto-classify (one command)
+### The account it reports on
 
-Parses the CSV using the source's format config, then classifies every row:
+`ingest file <path> <account>` takes a leaf (`"<CUR>:Bank"`) or the folder of an institution's accounts (`Broker`). Under a folder, each row goes to the one leaf holding its asset or currency, so a broker folder holds a cash leaf per currency and a leaf per security. An unknown asset, or an asset with no leaf (or several), stops the import with a hint.
 
-1. **Regex rules** run first — if a description matches an existing `IngestionRule`, the account is assigned immediately
-2. **LLM bulk classify** (if configured) — all unmatched rows are sent to the LLM in a single call. The LLM sees every description + every candidate account and returns classifications in one shot
+### Review, assign, post
 
-```bash
-ingest parse MY_BANK statement.csv
-# → Staged 50 row(s) from MY_BANK (session 1): 45 classified, 3 pending, 2 errors, 0 duplicates
-```
+- `ingest review <id>` groups the records by merchant and shows where each goes and why (`column`, `match`, `role`, `history`, `rule`, `assigned`), what posting does (posts new, confirms `#12`, skipped as already recorded, waits for an account), the balance checks and the totals per account.
+- `ingest assign --id <id> --merchant <merchant> --to <account>` decides every record of a merchant; `--line <n>` one record.
+- `ingest post <id>` is refused while a record waits or a balance check disagrees; then nothing is posted. Imported transactions have origin `import`.
 
-### 4. `ingest review` — Inspect the session
+### Balance checks
 
-Non-interactive table view. Filter by status or show only unmatched rows.
+A `balance` row states what the account held at the end of its day. HMC compares it with the ledger as it will be after posting, counting every record on the **source's own date**: a transfer your broker books a day after your bank still counts on the bank's day, while a missing or doubled row fails the check. A liability's balance is what you owe. Review always shows totals in and out per account, to compare by eye when the source states no balance.
 
-```bash
-ingest review --session 1
-ingest review --session 1 --unmatched        # only rows without an account
-ingest review --session 1 --status CLASSIFIED
-```
+### Transfers between your own accounts
 
-### 5. `ingest edit` — Fix individual rows
+A record **confirms** a transaction already in the ledger that moves the same amount in the same direction on the same account, at most `ingestion.matchDays` (default 3) apart; a unique match on the same day wins. Import your bank, then your broker: the bank's transfer is posted, and the broker's deposit confirms it (`confirms #12`), so the movement is one transaction. The same holds for a transaction you entered by hand. Matching is redone at every review and post, so the order of the imports doesn't matter.
 
-Correct any field before applying:
+### Undo and discard
 
-```bash
-ingest edit --session 1 --row 0 --field account --value "Groceries"
-ingest edit --session 1 --row 3 --field description --value "Electricity bill"
-ingest edit --session 1 --row 5 --field status --value DISCARDED
-```
-
-### 6. `ingest apply` — Commit to the ledger
-
-Creates transactions and **auto-generates regex rules** for future imports:
-
-```bash
-ingest apply --session 1
-# → Applied 47 row(s) to ledger (session 1). 0 skipped, 3 remaining pending, 0 discarded.
-```
-
-Each successfully applied row creates a rule like `(?i).*<keyword>.*` at priority 100. The keyword is the description with variable parts (ref numbers, dates, amounts) stripped — so future statements from the same source match immediately without needing the LLM.
-
-### 7. `ingest discard` — Remove rows or cancel a session
-
-```bash
-ingest discard --session 1 --row 3     # discard a single row
-ingest discard --session 1              # cancel the entire session
-```
+- `ingest undo <id>` reverses the transactions only that import posted and confirmed; transactions you entered, or that another import confirms, stay. The import is kept as undone and the file can be imported again.
+- `ingest discard <id>` drops a pending import.
 
 ---
 
-## Ingestion Rules
+## Classification and Rules
 
-Rules are regex patterns that match transaction descriptions to target accounts. They run before the LLM and are the fastest path to classification.
+Trades, FX and balances need no classification: both sides are the source's accounts. For the other records, the other side is, in order:
 
-### How auto-rules are created
+| | Source | Shown as |
+|---|--------|----------|
+| 1 | The file's `counter_account` | `column` |
+| 2 | A transaction already in the ledger that the record confirms | `match` |
+| 3 | The type's role account (dividends, interest, taxes, fees) | `role` |
+| 4 | Your history: where you last sent this merchant | `history` |
+| 5 | A regex rule | `rule` |
+| 6 | You: `ingest assign` | `assigned` |
 
-When `ingest apply` runs, each classified row generates a rule automatically. The description is cleaned — ref numbers, dates, amounts, and standalone numbers are stripped — leaving a stable keyword that matches future statements:
-
-| Raw description | Generated pattern |
-|----------------|-------------------|
-| `TT REF: LN12345678901234 500 SUPERMARKET ABC DEF LLC ...` | `(?i).*SUPERMARKET ABC DEF LLC.*` |
-| `CARD NO.1234********5678 Coffee Shop Downtown 978254...` | `(?i).*Coffee Shop Downtown.*` |
-| `MOBILE BANKING TRANSFER TO 0012345678901234 RefNo:- ABC123DEF456` | `(?i).*MOBILE BANKING TRANSFER TO.*` |
-| `SALARY TRANSFER FROM EMPLOYER NAME HERE ...` | `(?i).*SALARY TRANSFER FROM EMPLOYER.*` |
-
-### Manual rules
-
-Add custom rules at any time. Higher priority wins — the system uses `priority DESC, id ASC` ordering.
+History learns from what you post: assign a merchant once and later imports send it to the same account. Rules cover what history can't, such as many merchants to one account:
 
 ```bash
-rule add "(?i).*Supermarket.*" 12        # anything with "Supermarket" → account 12
-rule add "(?i).*(Salary|Payroll).*" 7    # salary patterns → account 7
+rule add "uber|careem" "<CUR>:Transport"     # case-insensitive, matched in the description and the merchant
 ```
 
-Default auto-rules use priority 100. Manual rules should use higher numbers to take precedence.
-
-### Amount direction
-
-The parser correctly handles both amount formats:
-- **Signed amounts** — positive = inflow, negative = outflow
-- **Debit/credit columns** — debit values are negated (outflow), credit values are positive (inflow)
-
-At apply time, the amount sign determines the direction:
-- **Positive amount** → money flows from the classified account **to** your anchored account (inflow)
-- **Negative amount** → money flows from your anchored account **to** the classified account (outflow)
+Rules are tried newest first. An account that rules target cannot be deleted.
 
 ---
 
-## Walkthrough: Import a Bank Statement End-to-End
+## Walkthrough: A Bank and a Broker End-to-End
 
 ```bash
-# 0. Base currency + starter accounts (Groceries, Salary, ...), then the bank account
+# 0. Base currency + starter accounts (Groceries, Salary, ...), then the accounts the sources report on
 setup --currency <CUR>
-account init --name "Checking" --asset <CUR> --balance 5000
+account init --name "Bank" --asset <CUR> --balance 5000 --date 31-10-2026
+account create --name "Broker"                 # the broker's folder: pick ASSET, then the folder option
+account init --name "Broker Cash" --asset <CUR> --balance 0 --parent-account-id <broker-id>
+account init --name "Broker USD" --asset USD --balance 0 --parent-account-id <broker-id>
+asset add "Apple Inc." AAPL --category stock --currency USD
+account init --name "Broker" --asset AAPL --balance 0 --parent-account-id <broker-id>
 
-# 1. Convert if needed (PDF → CSV)
-convert ~/Downloads/bank-statement.pdf
+# 1. The bank: stage, see what waits, decide, post
+ingest file bank-nov.csv "<CUR>:Bank"
+ingest review 1
+ingest assign --id 1 --merchant carrefour --to "<CUR>:Groceries"
+ingest assign --id 1 --merchant "transfer to broker" --to "<CUR>:Broker Cash"
+ingest post 1
 
-# 2. Register the source system
-source add --name "My Bank" --code MY_BANK --file ~/Downloads/statement.csv
+# 2. The broker: its deposit confirms the bank's transfer; dividends and taxes find their accounts
+ingest file broker-nov.csv Broker
+ingest review 2
+ingest post 2
 
-# 3. Parse + auto-classify
-ingest parse MY_BANK ~/Downloads/statement.csv
-
-# 4. Review what happened
-ingest review --session 1
-ingest review --session 1 --unmatched
-
-# 5. Fix anything the LLM got wrong
-ingest edit --session 1 --row 4 --field account --value "<CUR>:Groceries"
-ingest edit --session 1 --row 7 --field status --value DISCARDED
-
-# 6. Commit to ledger (auto-creates rules for next time)
-ingest apply --session 1
-
-# 7. Verify the ledger
-transaction list --from-account-id 2
+# 3. Verify
+ingest list
 report nw
+```
+
+`bank-nov.csv` (the salary names its account; the other two rows wait for `ingest assign`):
+
+```csv
+date,type,asset,quantity,amount,currency,fee,reference,description,counter_account
+2026-11-02,cash,,,-1250.50,<CUR>,,TRX88123,CARREFOUR 1234,
+2026-11-03,cash,,,60000.00,<CUR>,,,SALARY NOV,<CUR>:Salary
+2026-11-05,transfer_out,,,-2000.00,<CUR>,,,TRANSFER TO BROKER,
+2026-11-30,balance,,,61749.50,<CUR>,,,Closing balance,
+```
+
+`broker-nov.csv`, with a check per account at the end:
+
+```csv
+date,type,asset,quantity,amount,currency,fee,reference,description,counter_account
+2026-11-06,transfer_in,,,2000.00,<CUR>,,D-1,DEPOSIT,
+2026-11-07,fx,USD,40.00,-2000.00,<CUR>,,F-1,<CUR>.USD,
+2026-11-10,buy,AAPL,0.1,-35.00,USD,1.00,T-1,BUY AAPL,
+2026-11-20,dividend,AAPL,,0.03,USD,,,AAPL DIV,
+2026-11-20,tax,AAPL,,-0.01,USD,,,US WHT,
+2026-11-30,balance,,,0.00,<CUR>,,,Cash <CUR>,
+2026-11-30,balance,,,4.02,USD,,,Cash USD,
+2026-11-30,balance,AAPL,0.1,,,,,Positions,
 ```
 
 ---
@@ -458,24 +419,18 @@ report nw
 | `transaction find [<keyword>] [-K <kind>] [--min-amount <n>] [--max-amount <n>]` | Search transactions |
 | `transaction report [-K <kind>]` | Export to CSV |
 
-### Ingestion
+### Imports
 
 | Command | Description |
 |---------|-------------|
-| `convert --input <path> [--output <path>]` | Convert PDF/image/XLS to CSV via LLM |
-| `source add --name <n> --code <c> [--file <path>]` | Register a source system |
-| `source list` | List all source systems |
-| `source show --code <c>` | Show source system details |
-| `source remove --code <c>` | Remove a source system |
-| `source update-account --code <c> --account <id>` | Set the anchored account |
-| `source update-format --code <c> --file <path>` | Re-detect CSV format via LLM |
-| `ingest parse --source <code> --file-path <path>` | Parse CSV + auto-classify (rules → LLM bulk) |
-| `ingest sessions` | List all staging sessions |
-| `ingest review --session <id> [--status <s>] [--unmatched]` | View staged rows |
-| `ingest edit --session <id> --row <n> --field <f> --value <v>` | Edit a staged row |
-| `ingest apply --session <id>` | Commit to ledger + auto-create rules |
-| `ingest discard --session <id> [--row <n>]` | Discard session or row |
-| `rule add <pattern> <target-id>` | Add a regex rule |
+| `ingest file <path> <account>` | Validate a canonical CSV and stage it as a pending import (`--file`/`-f`, `--account`/`-a`) |
+| `ingest list` | Imports: pending, posted, undone |
+| `ingest review <id>` | Records by merchant, where each goes and why, balance checks, totals |
+| `ingest assign --id <id> (--merchant <m> \| --line <n>) --to <account>` | Give records an account |
+| `ingest post <id>` | Post; refused while a record waits or a balance check disagrees |
+| `ingest undo <id>` | Reverse what only that import posted |
+| `ingest discard <id>` | Drop a pending import |
+| `rule add <regex> <account>` | Records matching the regex go to the account |
 
 ### Prices & Market Data
 
@@ -502,6 +457,7 @@ report nw
 | `audit account [<id-or-name>]` | Audit a single account |
 | `audit trail` | Full ledger audit |
 | `info` | Show the financial data pipeline guide |
+| `help [<command>]` | List the commands, or show how to use one (e.g. `help ingest file`) |
 
 ---
 
@@ -509,10 +465,10 @@ report nw
 
 ```
 src/main/java/org/hameed/hameedmoneycomputer/
-├── ledger/          # Accounts, the Ledger (posting rules), transactions, fees & reversals, setup, sources
+├── ledger/          # Accounts, the Ledger (posting rules), transactions, fees & reversals, setup, role accounts
 ├── market/          # Assets, prices (set, imported, fetched), currency-rate sync, as-of valuation (FinancialOracle)
 │   └── provider/    # Currency-rate provider (Frankfurter)
-├── ingestion/       # Statement import: parsing, staging, rules, classifiers
+├── ingestion/       # Imports: canonical events and CSV, staging, matching, classification, posting, undo
 ├── reporting/       # Net worth, income, cash flow, data-integrity reports; audits
 ├── store/           # Persistence adapter: JPA implementations of the feature stores
 ├── shared/          # Config, Clock, Money, dates, HTTP, typed errors, database migrations, backup
@@ -521,13 +477,11 @@ src/main/java/org/hameed/hameedmoneycomputer/
 
 - **Feature packages** hold their entities, one cohesive service per area (its API), the records that service
   returns (`AccountView`, `TransactionView`, `NetworthReport`, ...) and the store interfaces (ports) it persists through.
-- **`store/`** implements the ports with Spring Data JPA; nothing else depends on it. (Ingestion keeps its own
-  repositories until its redesign.)
+- **`store/`** implements the ports with Spring Data JPA; nothing else depends on it.
 - **Commands** only parse → call a service → render. They never use stores; rendering (tables, reports) lives in the CLI.
 - **Errors** are typed: `NotFoundException`, `ValidationException`, `BusinessRuleException`, `ExternalServiceException`.
   The CLI shows their message with exit code 1; anything else is reported as unexpected (exit code 2).
-- **Dependencies** flow one way: cli → reporting, ingestion → ledger → market → shared. (Until the ingestion
-  redesign, `ledger.SourceSystem` still references `ingestion.SourceFormatConfig`.)
+- **Dependencies** flow one way: cli → reporting, ingestion → ledger → market → shared.
 
 ### Database tables
 
@@ -535,9 +489,8 @@ src/main/java/org/hameed/hameedmoneycomputer/
 |-------|------|
 | `assets` | Financial instruments and currencies |
 | `accounts` | Hierarchical account tree |
-| `source_systems` | Data import sources with format configs |
 | `transactions` | Double-entry ledger |
-| `ingestion_rules` | Regex patterns for auto-classification |
 | `prices` | Daily prices per asset, currency and day: fetched currency rates and manual prices |
-| `ingestion_staging_sessions` | Ingest session state |
-| `ingested_staged_transactions` | Staged rows awaiting apply |
+| `imports` | One row per import: source, file hash, account, date range, status (pending, posted, undone) |
+| `import_records` | The records of each import, with their identity, accounts and the transaction each confirms |
+| `ingestion_rules` | Regex patterns that send records to an account |

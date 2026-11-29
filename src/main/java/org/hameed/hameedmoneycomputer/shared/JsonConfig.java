@@ -2,17 +2,11 @@ package org.hameed.hameedmoneycomputer.shared;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
+/** The JSON mapper for config.json and the currency-rate provider. */
 @Configuration
-public class RestClientConfig {
-
-    /** For the LLM classifier, which posts to the absolute URL in config.json. Market data uses {@link HttpFetcher}. */
-    @Bean
-    public RestClient restClient() {
-        return RestClient.builder().build();
-    }
+public class JsonConfig {
 
     @Bean
     public ObjectMapper objectMapper() {

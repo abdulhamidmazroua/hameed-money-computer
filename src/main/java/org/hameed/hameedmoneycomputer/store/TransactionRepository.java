@@ -18,7 +18,16 @@ import java.util.Optional;
 public interface TransactionRepository extends JpaRepository<Transaction, Long>,
         JpaSpecificationExecutor<Transaction> {
 
-    boolean existsByExternalRefId(String externalRefId);
+    @Query("""
+            SELECT t FROM Transaction t
+            WHERE ((:outflow = true AND t.fromAccount.id = :account) OR (:outflow = false AND t.toAccount.id = :account))
+              AND t.bookingDate BETWEEN :from AND :to
+              AND t.reversalOfId IS NULL
+              AND NOT EXISTS (SELECT r.id FROM Transaction r WHERE r.reversalOfId = t.id)
+            ORDER BY t.bookingDate, t.id
+            """)
+    List<Transaction> findActiveOnAccount(@Param("account") Long accountId, @Param("outflow") boolean outflow,
+                                          @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     boolean existsByFromAccount_IdOrToAccount_Id(Long fromAccountId, Long toAccountId);
 

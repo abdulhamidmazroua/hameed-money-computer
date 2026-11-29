@@ -165,8 +165,3 @@ VALUES ('United Arab Emirates Dirham', 'AED', 'CASH', FALSE),
        ('Zambian Kwacha', 'ZMW', 'CASH', FALSE),
        ('Zimbabwean Gold', 'ZWG', 'CASH', FALSE)
 ON CONFLICT (symbol, category) DO NOTHING;
-
--- Source for manual entries and system adjustments (opening balances, reconciliation). Idempotent.
-INSERT INTO source_systems (name, code, created_at)
-SELECT 'Manual Entry', 'MANUAL_ENTRY', (CAST(strftime('%s','now') AS INTEGER) * 1000)
-WHERE NOT EXISTS (SELECT 1 FROM source_systems WHERE code = 'MANUAL_ENTRY');

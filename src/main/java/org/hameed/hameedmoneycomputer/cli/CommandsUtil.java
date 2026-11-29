@@ -52,28 +52,29 @@ public final class CommandsUtil {
                      \033[2m\u2022\033[0m \033[37mtransaction add <from> <to> 50 -D "Lunch" [--fee 1.5]\033[0m
                      \033[90m        the kind (income, expense, transfer, exchange) follows from the accounts\033[0m
                      \033[2m\u2022\033[0m \033[37mtransaction reverse <id>\033[0m  \u2014  cancel a transaction (posted ones are never edited)
-                     \033[2m\u2022\033[0m \033[37mconvert /path/to/statement.pdf\033[0m  \u2014  convert PDF/image/XLS to CSV
-                     \033[2m\u2022\033[0m \033[37msource add --name "My Bank" --code MYBANK --file data.csv\033[0m  \u2014  register source
-                     \033[2m\u2022\033[0m \033[37mingest parse --source MYBANK --file-path data.csv\033[0m  \u2014  parse + auto-classify (rules/LLM)
-                     \033[2m\u2022\033[0m \033[37mingest review --session 1\033[0m  \u2014  view staged rows
-                     \033[2m\u2022\033[0m \033[37mingest apply --session 1\033[0m  \u2014  commit to ledger
-                     \033[2m\u2022\033[0m \033[37mingest discard --session 1 --row 0\033[0m  \u2014  discard row or session
                      \033[2m\u2022\033[0m \033[37mtransaction list\033[0m         \u2014  view all transactions
                 
-                  \033[32m5.\033[0m \033[37mReports & Audit\033[0m  \u2014  understand your financial picture
+                  \033[32m5.\033[0m \033[37mImports\033[0m  \u2014  a bank's or broker's events: staged, checked, then posted
+                     \033[2m\u2022\033[0m \033[37mingest file nov.csv --account "<CUR>:Bank"\033[0m  \u2014  stage a canonical CSV (nothing posted yet)
+                     \033[2m\u2022\033[0m \033[37mingest review <id>\033[0m       \u2014  what posting will do, by merchant
+                     \033[2m\u2022\033[0m \033[37mingest assign <id> --merchant <m> --to <account>\033[0m  \u2014  give records an account
+                     \033[2m\u2022\033[0m \033[37mingest post <id>\033[0m         \u2014  post it;  \033[37mingest undo <id>\033[0m,  \033[37mingest discard <id>\033[0m
+                     \033[2m\u2022\033[0m \033[37mrule add <regex> <account>\033[0m  \u2014  send matching records to an account
+                
+                  \033[32m6.\033[0m \033[37mReports & Audit\033[0m  \u2014  understand your financial picture
                      \033[2m\u2022\033[0m \033[37mreport nw [<CUR>] [--date <d>]\033[0m  \u2014  net worth on a day (default: today, base currency)
                      \033[2m\u2022\033[0m \033[37mreport income last-month\033[0m \u2014  net income by source (default: this month)
                      \033[2m\u2022\033[0m \033[37mreport data-integrity\033[0m   \u2014  check ledger integrity (debits vs credits)
                      \033[2m\u2022\033[0m \033[37maudit account <id>\033[0m      \u2014  verify a specific account's balance
                      \033[2m\u2022\033[0m \033[37maudit trail\033[0m             \u2014  full ledger audit
                 
-                  \033[32m6.\033[0m \033[37mAdjustments\033[0m  \u2014  correct opening balances & reconcile
+                  \033[32m7.\033[0m \033[37mAdjustments\033[0m  \u2014  correct opening balances & reconcile
                      \033[2m\u2022\033[0m \033[37mhmc init --account "<CUR>:Wallet" --balance 5000 [--date <d>]\033[0m
                      \033[2m\u2022\033[0m \033[37mhmc reconcile --account "<CUR>:Wallet" --actual 4990 [--date <d>]\033[0m
                 
                   \033[33mTip:\033[0m account names are auto-prefixed with their asset symbol.
                        Type  \033[37mhelp\033[0m  for all commands,  \033[37mhelp <command>\033[0m  for details.
-                       \033[2mSource add / update-format accept CSV only.\033[0m Use \033[37mconvert\033[0m for other formats.
+                       Imports read the canonical CSV:  \033[37mhelp ingest file\033[0m  shows its columns.
                 """;
     }
 
@@ -107,13 +108,10 @@ public final class CommandsUtil {
                   "fx": "frankfurter",
                   "staleAfterDays": 31
                 },
-                "llm": {
-                  "provider": "ollama",
-                  "model": "llama3",
-                  "baseUrl": "http://localhost:11434/api/chat",
-                  "apiKey": "",
-                  "classifyPrompt": "Optional custom classification prompt"
+                "ingestion": {
+                  "matchDays": 3
                 }
+              }
               }
 
             \033[37mbaseCurrency\033[0m is written by \033[37msetup\033[0m; it is the default for reports and the pivot
@@ -122,18 +120,8 @@ public final class CommandsUtil {
             the only data HMC fetches. \033[37mstaleAfterDays\033[0m: reports flag older prices.
             \033[37m"offline": true\033[0m stops fetching, leaving stored prices.
 
-            LLM Providers:
-              Provider    Default Model         baseUrl (used as-is, model embedded in URL)
-              \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500    \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-              ollama      llama3                http://localhost:11434/api/chat
-              openai      gpt-4o-mini           https://api.openai.com/v1/chat/completions
-              claude      claude-3-haiku        https://api.anthropic.com/v1/messages
-              gemini      gemini-2.0-flash      https://generativelanguage.googleapis.com/...
-
-            Without the LLM section:
-              \033[2m\u2022\033[0m \033[37mingest parse\033[0m uses regex rules only (no LLM classification)
-              \033[2m\u2022\033[0m \033[37mconvert\033[0m will not work
-              \033[2m\u2022\033[0m \033[37msource add --file\033[0m / \033[37msource update-format\033[0m cannot auto-detect format
+            \033[37mingestion.matchDays\033[0m: an imported record confirms a transaction already in the
+            ledger when they are at most this many days apart (default 3).
 
 
             \033[33mASSETS\033[0m
@@ -230,114 +218,65 @@ public final class CommandsUtil {
               \033[37mmarket sync\033[0m                         \u2014  fetch missing currency rates
 
 
-            \033[33mTHE INGESTION PIPELINE\033[0m
-            The core workflow automates importing bank statements into the ledger:
+            \033[33mIMPORTS\033[0m
+            Imports bring what a source reports \u2014 a bank file, a broker statement \u2014 into the ledger.
+            Every source becomes the same canonical events, and every import goes the same way:
 
-              convert \u2192 source add \u2192 ingest parse \u2192 ingest apply
-                                          \u2192 auto-creates rules
+              ingest file \u2192 ingest review \u2192 ingest assign \u2192 ingest post      (ingest undo, ingest discard)
 
-            \033[37mStep 1: \033[0m\033[37mconvert\033[0m \u2014 Normalise any format to CSV
-            Converts PDFs, images, XLS files, or raw text into clean CSV via the LLM.
-            Skip if your file is already CSV.
+            The canonical CSV has one event per row; the columns may come in any order:
 
-              \033[2m$\033[0m hmc convert ~/Downloads/statement.pdf
-              \033[2m$\033[0m hmc convert ~/Downloads/statement.xls --output cleaned.csv
+              date,type,asset,quantity,amount,currency,fee,reference,description,counter_account
+              2025-11-03,cash,,,-45.10,USD,,,CARREFOUR 4471,
+              2025-11-05,cash,,,3000,USD,,,ACME PAYROLL,USD:Salary
+              2025-12-02,buy,AAPL,10,-1500,USD,1.00,T-1,BOT 10 AAPL,
+              2025-11-30,balance,,,3442.90,USD,,,Closing balance,
 
-            Requires the LLM section in config and Python OCR packages installed.
-            Fallback: manually export to CSV from your banking app.
+              \033[2m\u2022\033[0m \033[37mamount\033[0m and \033[37mquantity\033[0m are signed from the source's side: negative = out
+              \033[2m\u2022\033[0m \033[37mfee\033[0m is extra, never inside amount; it is posted as its own expense (<CUR>:Fees)
+              \033[2m\u2022\033[0m types: cash, dividend, interest, tax, fee, transfer_in, transfer_out (one side is
+                the source's account); buy, sell, fx (both sides are); balance (a check: posts nothing)
+              \033[2m\u2022\033[0m \033[37mreference\033[0m identifies a row; without one, the row's content does
+              \033[2m\u2022\033[0m \033[37mcounter_account\033[0m names the other side, when the source knows it
 
-            \033[37mStep 2: \033[0m\033[37msource add\033[0m \u2014 Register a data source
-            Each bank or platform is a source system with a format config.
+            \033[37m--account\033[0m is the account the source reports on: a leaf, or the folder of an
+            institution's accounts (each row then goes to the leaf holding its asset or currency).
 
-              \033[2m$\033[0m hmc source add --name "My Bank" --code MYBANK --file statement.csv
+              \033[2m$\033[0m hmc ingest file ~/Downloads/nov.csv --account "<CUR>:Bank"
 
-            The \033[37m--code\033[0m is your unique key for this source. The \033[37m--file\033[0m option triggers
-            LLM auto-detection of the CSV column layout (date format, description column,
-            amount columns). Without \033[37m--file\033[0m, a bare source is created; detect the format later:
+            Every row is validated first: one bad row imports nothing, and every bad row is listed
+            by line. The import is then pending; nothing is in the ledger yet.
 
-              \033[2m$\033[0m hmc source update-format OTHERBANK --file other.csv
+            The other side of each movement is found in this order:
+              1. the file's \033[37mcounter_account\033[0m
+              2. a \033[37mtransaction already in the ledger\033[0m that the record confirms: same account,
+                 direction and amount, at most \033[37mingestion.matchDays\033[0m days apart. A transfer from
+                 your bank to your broker is one transaction: the first import posts it, the
+                 other confirms it
+              3. the type's account: <CUR>:Dividends, <CUR>:Interest, <CUR>:Taxes, <CUR>:Fees
+              4. your \033[37mhistory\033[0m: where you sent the same merchant before
+              5. the \033[37mrules\033[0m (\033[37mrule add\033[0m)
+            What is still unknown waits for you:
 
-            Every source has an \033[37manchored account\033[0m \u2014 the account in your ledger that
-            corresponds to this bank account. When you parse, amounts from the statement
-            flow to/from this anchor.
+              \033[2m$\033[0m hmc ingest review 1
+              \033[2m$\033[0m hmc ingest assign 1 --merchant carrefour --to "<CUR>:Groceries"
+              \033[2m$\033[0m hmc ingest assign 1 --line 3 --to "<CUR>:Dining"
+              \033[2m$\033[0m hmc ingest post 1
 
-            \033[37mStep 3: \033[0m\033[37mingest parse\033[0m \u2014 Parse + auto-classify in one shot
-            This is the workhorse. It reads the CSV, validates every row, and classifies
-            each transaction:
+            Posting is refused while a record waits or a balance check disagrees. A balance row
+            states what the account held at the end of its day (for a liability, what you owe).
+            Each record counts on the source's own date, so a check finds missing or doubled rows,
+            not a transfer the other side received a day later.
 
-              1. \033[37mRegex rules\033[0m run first \u2014 if a description matches an existing rule,
-                 the account is assigned immediately (no LLM needed)
-              2. \033[37mLLM bulk classify\033[0m \u2014 all remaining unmatched rows are sent to the LLM
-                 in a single call. The LLM sees every description + every candidate account
-                 and returns classifications for all rows at once
+            Rows an earlier import recorded are skipped, so overlapping files are safe; the same
+            file twice is refused. \033[37mingest undo\033[0m reverses what only that import posted:
+            transactions you entered, or that another import confirms, stay. \033[37mingest discard\033[0m
+            drops a pending import.
 
-              \033[2m$\033[0m hmc ingest parse MYBANK statement.csv
-              \u2192 Staged 50 row(s) from MYBANK (session 1): 45 classified, 3 pending,
-                2 errors, 0 duplicates
+            \033[37mRules\033[0m send records whose description or merchant matches a regular expression
+            (case-insensitive) to an account, after the counter_account, matches, roles and history:
 
-            \033[37mStep 4: \033[0m\033[37mingest review\033[0m \u2014 Inspect the session
-            View what was parsed and classified. Non-interactive table with filtering.
-
-              \033[2m$\033[0m hmc ingest review --session 1
-              \033[2m$\033[0m hmc ingest review --session 1 --unmatched
-              \033[2m$\033[0m hmc ingest review --session 1 --status CLASSIFIED
-
-            \033[37mStep 5: \033[0m\033[37mingest edit\033[0m \u2014 Fix individual rows
-            Correct any field before committing:
-
-              \033[2m$\033[0m hmc ingest edit --session 1 --row 0 --field account --value "<CUR>:Groceries"
-              \033[2m$\033[0m hmc ingest edit --session 1 --row 3 --field description --value "Electricity"
-              \033[2m$\033[0m hmc ingest edit --session 1 --row 5 --field status --value DISCARDED
-
-            \033[37mStep 6: \033[0m\033[37mingest apply\033[0m \u2014 Commit to the ledger
-            Creates double-entry transactions and \033[37mauto-generates regex rules\033[0m for
-            future imports. Rows you edited manually also create rules \u2014 that manual
-            correction is the strongest signal.
-
-              \033[2m$\033[0m hmc ingest apply --session 1
-              \u2192 Applied 47 row(s) to ledger (session 1). 0 skipped, 3 remaining pending,
-                0 discarded.
-
-            Each rule's keyword is the description with variable parts stripped
-            (reference numbers, amounts, dates). So next time you import from the same
-            source, more rows match immediately without touching the LLM.
-
-            \033[37mStep 7: \033[0m\033[37mingest discard\033[0m \u2014 Remove rows or cancel a session
-
-              \033[2m$\033[0m hmc ingest discard --session 1 --row 3    # discard one row
-              \033[2m$\033[0m hmc ingest discard --session 1            # cancel entire session
-
-            \033[37mIdempotency:\033[0m every transaction gets a unique \033[37mexternal_ref_id\033[0m (SHA-256 of
-            sourceCode|date|description|amount). Running parse twice on the same file
-            produces \033[37mzero duplicates\033[0m.
-
-
-            \033[33mINGESTION RULES\033[0m
-            Rules are regex patterns that match transaction descriptions to accounts.
-
-            \033[37mHow auto-rules work:\033[0m
-            When \033[37mingest apply\033[0m runs, each applied row generates a rule. The description
-            is cleaned \u2014 reference numbers, dates, amounts are removed \u2014 leaving a stable
-            keyword. Example transformations:
-
-              Raw:    "TT REF: LN37100007544482 75877 ACME TRADING LLC ..."
-              Rule:   "(?i).*ACME TRADING LLC.*"
-
-              Raw:    "MOBILE BANKING TRANSFER TO 0012345678901234 RefNo:- ..."
-              Rule:   "(?i).*MOBILE BANKING TRANSFER TO.*"
-
-            Auto-rules are created at \033[37mpriority 100\033[0m. Add manual rules at higher
-            priority to override:
-
-              \033[2m$\033[0m hmc rule add "(?i).*Salary.*" 7       # priority defaults above auto-rules
-              \033[2m$\033[0m hmc rule add "(?i).*Broker.*" 12
-
-            \033[37mAmount direction:\033[0m
-              \033[2m\u2022\033[0m Positive amount \u2192 money flows from the classified account \033[37mto\033[0m your anchor
-              \033[2m\u2022\033[0m Negative amount \u2192 money flows from your anchor \033[37mto\033[0m the classified account
-
-            The parser handles both signed amounts and debit/credit column layouts.
-            Debits are always negated (outflow).
+              \033[2m$\033[0m hmc rule add "uber|careem" "<CUR>:Transport"
 
 
             \033[33mDIRECT TRANSACTIONS\033[0m
@@ -391,7 +330,7 @@ public final class CommandsUtil {
 
             \033[33mTip:\033[0m account names are auto-prefixed with their asset symbol.
                  Type  \033[37mhelp\033[0m  for all commands,  \033[37mhelp <command>\033[0m  for details.
-                 \033[2mSource add / update-format accept CSV only.\033[0m Use \033[37mconvert\033[0m for other formats.
+                 Imports read the canonical CSV:  \033[37mhelp ingest file\033[0m  shows its columns.
             """;
     }
 
@@ -462,6 +401,15 @@ public final class CommandsUtil {
         } catch (NumberFormatException e) {
             throw new ValidationException("Invalid " + label + " '" + raw.trim() + "'. Expected a number such as 1250.50");
         }
+    }
+
+    /** A file path typed by the user; a leading {@code ~} is the home directory. */
+    public static java.nio.file.Path userPath(String raw) {
+        String path = raw.strip();
+        if (path.equals("~") || path.startsWith("~/")) {
+            path = System.getProperty("user.home") + path.substring(1);
+        }
+        return java.nio.file.Path.of(path);
     }
 
     /** A date typed by the user, or null when none was given. */

@@ -5,13 +5,10 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.Map;
 
 /**
  * One movement between two leaf accounts. {@code fromAmount} is in the from-account's asset and {@code toAmount} in the
@@ -67,16 +64,10 @@ public class Transaction {
     @Column(name = "reversal_of_id", unique = true)
     private Long reversalOfId;
 
-    @Column(name = "external_ref_id", unique = true, length = 255)
-    private String externalRefId;
-
-    @ManyToOne
-    @JoinColumn(name = "source_system_id", nullable = false)
-    private SourceSystem sourceSystem;
-
-    @Column(columnDefinition = "TEXT")
-    @JdbcTypeCode(SqlTypes.JSON)
-    private Map<String, String> metadata;
+    /** How it entered the ledger. Which import records confirm it is kept by the import, not here. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private TransactionOrigin origin;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

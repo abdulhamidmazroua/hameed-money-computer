@@ -7,6 +7,7 @@ import org.hameed.hameedmoneycomputer.shared.BusinessRuleException;
 import org.hameed.hameedmoneycomputer.shared.ExternalServiceException;
 import org.hameed.hameedmoneycomputer.shared.HmcConfig;
 import org.hameed.hameedmoneycomputer.shared.NotFoundException;
+import org.hameed.hameedmoneycomputer.shared.UserFiles;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,7 +20,6 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -99,17 +99,12 @@ public class PriceService {
      */
     @Transactional
     public PriceImport importPrices(Path file) {
-        List<String> lines;
-        try {
-            lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new ValidationException("Cannot read " + file + ": " + e.getMessage());
-        }
+        List<String> lines = new String(UserFiles.read(file), StandardCharsets.UTF_8).lines().toList();
         int header = 0;
         while (header < lines.size() && lines.get(header).isBlank()) {
             header++;
         }
-        if (header == lines.size() || !PRICE_FILE_COLUMNS.equals(fields(lines.get(header).replace("﻿", "")).stream()
+        if (header == lines.size() || !PRICE_FILE_COLUMNS.equals(fields(lines.get(header).replace("\uFEFF", "")).stream()
                 .map(f -> f.toLowerCase(Locale.ROOT)).toList())) {
             throw new ValidationException(file + " must start with the header " + String.join(",", PRICE_FILE_COLUMNS));
         }

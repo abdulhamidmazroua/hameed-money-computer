@@ -26,19 +26,7 @@
     "allRecordComponents": true
   },
   {
-    "name": "org.hameed.hameedmoneycomputer.shared.HmcConfig$LlmConfig",
-    "allDeclaredConstructors": true,
-    "allDeclaredMethods": true,
-    "allRecordComponents": true
-  },
-  {
-    "name": "org.hameed.hameedmoneycomputer.ingestion.SourceFormatConfig",
-    "allDeclaredConstructors": true,
-    "allDeclaredMethods": true,
-    "allRecordComponents": true
-  },
-  {
-    "name": "org.hameed.hameedmoneycomputer.ingestion.SourceFormatConfig$ColumnMapping",
+    "name": "org.hameed.hameedmoneycomputer.shared.HmcConfig$IngestionConfig",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,
     "allRecordComponents": true

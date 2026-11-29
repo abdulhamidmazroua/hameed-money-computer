@@ -17,7 +17,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * User configuration in {@code config.json}: base currency, timezone, market data settings and the LLM.
+ * User configuration in {@code config.json}: base currency, timezone, market data and ingestion settings.
  * Nothing here has a regional default: the base currency is chosen at {@code setup} and the timezone
  * falls back to the system timezone.
  */
@@ -60,7 +60,7 @@ public class HmcConfig {
 
     public synchronized void setBaseCurrency(String currency) {
         ConfigData d = data();
-        write(new ConfigData(currency, d.timezone, d.market, d.llm));
+        write(new ConfigData(currency, d.timezone, d.market, d.ingestion));
     }
 
     /** IANA timezone from {@code "timezone"} in config.json; empty means the system timezone. */
@@ -98,8 +98,17 @@ public class HmcConfig {
         return value == null || value.isBlank() ? fallback : value.trim().toLowerCase(Locale.ROOT);
     }
 
-    public LlmConfig getLlmConfig() {
-        return data().llm;
+    /** Ingestion settings; missing values take the defaults of {@link IngestionConfig#DEFAULT}. */
+    public IngestionConfig ingestion() {
+        IngestionConfig i = data().ingestion;
+        if (i == null || i.matchDays() == null) {
+            return IngestionConfig.DEFAULT;
+        }
+        if (i.matchDays() < 0) {
+            throw new ValidationException("Invalid \"ingestion.matchDays\" " + i.matchDays() + " in " + configPath
+                    + ". Use 0 or more days, or remove it for the default (" + IngestionConfig.DEFAULT.matchDays() + ").");
+        }
+        return i;
     }
 
     private ConfigData data() {
@@ -148,21 +157,22 @@ public class HmcConfig {
         }
     }
 
-    public record LlmConfig(
-            @JsonProperty("provider") String provider,
-            @JsonProperty("model") String model,
-            @JsonProperty("baseUrl") String baseUrl,
-            @JsonProperty("apiKey") String apiKey,
-            @JsonProperty("classifyPrompt") String classifyPrompt
-    ) {}
+    /**
+     * @param matchDays an imported record confirms an existing transaction booked up to this many days before or after
+     *                  its own date (a transfer often settles a day or two later on the receiving side)
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record IngestionConfig(@JsonProperty("matchDays") Integer matchDays) {
+        public static final IngestionConfig DEFAULT = new IngestionConfig(3);
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record ConfigData(
             @JsonProperty("baseCurrency") String baseCurrency,
             @JsonProperty("timezone") String timezone,
             @JsonProperty("market") MarketConfig market,
-            @JsonProperty("llm") LlmConfig llm
+            @JsonProperty("ingestion") IngestionConfig ingestion
     ) {
-        static final ConfigData DEFAULT = new ConfigData(null, null, MarketConfig.DEFAULT, null);
+        static final ConfigData DEFAULT = new ConfigData(null, null, MarketConfig.DEFAULT, IngestionConfig.DEFAULT);
     }
 }

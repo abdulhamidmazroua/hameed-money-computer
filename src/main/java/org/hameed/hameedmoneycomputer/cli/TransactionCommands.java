@@ -41,7 +41,7 @@ public class TransactionCommands {
 
     private static final String[] CSV_HEADER = {"id", "date", "kind", "description", "from account", "from amount",
             "from asset", "to account", "to amount", "to asset", "fee for", "reversal of", "reversed by",
-            "source system", "created at"};
+            "origin", "created at"};
     private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     private final TransactionService transactionService;
@@ -297,7 +297,7 @@ public class TransactionCommands {
                             t.feeForId() == null ? "" : t.feeForId(),
                             t.reversalOfId() == null ? "" : t.reversalOfId(),
                             t.reversedById() == null ? "" : t.reversedById(),
-                            t.source() == null ? "" : t.source(),
+                            t.origin() == null ? "" : t.origin().name().toLowerCase(),
                             t.createdAt() == null ? "" : t.createdAt().toString());
                 }
             }

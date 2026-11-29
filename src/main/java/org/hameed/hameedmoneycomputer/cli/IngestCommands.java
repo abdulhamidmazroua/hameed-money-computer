@@ -1,97 +1,88 @@
 package org.hameed.hameedmoneycomputer.cli;
 
 import lombok.RequiredArgsConstructor;
-import org.hameed.hameedmoneycomputer.ingestion.IngestedStagedTransaction;
-import org.hameed.hameedmoneycomputer.ingestion.IngestedTransactionStatus;
-import org.hameed.hameedmoneycomputer.ingestion.IngestionStagingSession;
-import org.hameed.hameedmoneycomputer.ingestion.StagingService;
-import org.hameed.hameedmoneycomputer.ledger.Account;
+import org.hameed.hameedmoneycomputer.ingestion.EventType;
+import org.hameed.hameedmoneycomputer.ingestion.ImportReview;
+import org.hameed.hameedmoneycomputer.ingestion.ImportView;
+import org.hameed.hameedmoneycomputer.ingestion.IngestionService;
+import org.hameed.hameedmoneycomputer.ingestion.PostResult;
+import org.hameed.hameedmoneycomputer.ingestion.UndoResult;
+import org.hameed.hameedmoneycomputer.shared.DateUtil;
+import org.hameed.hameedmoneycomputer.shared.Money;
 import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
+import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.CommandOption;
 
-import java.util.*;
+import java.io.PrintWriter;
+import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
 import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
 
+/** Imports: stage a source's events, review and assign them, post, undo; and the rules that classify them. */
 @Configuration
 @RequiredArgsConstructor
 public class IngestCommands {
 
-    private final StagingService stagingService;
-
-    private static final String SOURCE_ARG = "source";
-    private static final String FILE_PATH_ARG = "file-path";
-    private static final String SESSION_ARG = "session";
-    private static final String ROW_ARG = "row";
-    private static final String STATUS_ARG = "status";
-    private static final String UNMATCHED_ARG = "unmatched";
-    private static final String FIELD_ARG = "field";
-    private static final String VALUE_ARG = "value";
+    private final IngestionService ingestionService;
 
     @Bean
-    public Command ingestParse() {
+    public Command ingestFile() {
         return Command.builder()
-                .name("ingest parse")
-                .description(INGEST_PARSE_COMMAND_DESCRIPTION)
-                .help(INGEST_PARSE_COMMAND_HELP)
-                .options(
-                        CommandOption.with().shortName('s').longName(SOURCE_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('f').longName(FILE_PATH_ARG).required(false).type(String.class).build()
-                )
+                .name("ingest file")
+                .description(INGEST_FILE_COMMAND_DESCRIPTION)
+                .help(INGEST_FILE_COMMAND_HELP)
+                .options(option('f', FILE_ARG), option('a', ACCOUNT_ARG))
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    String source = argOrOption(ctx, 0, 's', SOURCE_ARG);
-                    if (source == null) throw new ValidationException(INGEST_PARSE_SOURCE_ARG_ERROR);
-                    String filePath = argOrOption(ctx, 1, 'f', FILE_PATH_ARG);
-                    if (filePath == null) throw new ValidationException(INGEST_PARSE_FILE_ARG_ERROR);
-
-                    try {
-                        StagingService.StagingResult result = stagingService.parse(source, filePath);
-                        ctx.outputWriter().printf("Staged %d row(s) from %s (session %d): %d classified, %d pending, %d errors, %d duplicates%n",
-                                result.totalRows(), source, result.sessionId(), result.classified(), result.pending(), result.errors(), result.duplicates());
-                        ctx.outputWriter().println("Run " + ANSI_CYAN + "ingest review --session " + result.sessionId() + ANSI_RESET + " to view.");
-                        ctx.outputWriter().println("Run " + ANSI_CYAN + "ingest apply --session " + result.sessionId() + ANSI_RESET + " to commit to ledger.");
-                    } catch (java.io.IOException e) {
-                        throw new RuntimeException("Failed to parse file: " + e.getMessage(), e);
-                    }
+                    String file = argOrOption(ctx, 0, 'f', FILE_ARG);
+                    if (file == null) throw new ValidationException(INGEST_FILE_FILE_ARG_ERROR);
+                    String account = argOrOption(ctx, 1, 'a', ACCOUNT_ARG);
+                    if (account == null) throw new ValidationException(INGEST_FILE_ACCOUNT_ARG_ERROR);
+                    ImportReview review = ingestionService.stageFile(userPath(file), account);
+                    PrintWriter out = ctx.outputWriter();
+                    printReview(out, review);
+                    long id = review.importRun().id();
+                    boolean unresolved = review.importRun().unresolved() > 0;
+                    boolean failing = review.checks().stream().anyMatch(c -> !c.ok());
+                    out.println("Staged as import #" + id + "; nothing is posted yet. " + (unresolved
+                            ? "Give the records marked \"waits\" an account (`ingest assign --id " + id + " --merchant <merchant> --to <account>`), then `ingest post " + id + "`."
+                            : failing
+                            ? "A balance check disagrees: the file may miss rows, or the ledger has transactions the file doesn't. `ingest discard " + id + "` drops it."
+                            : "Post it with `ingest post " + id + "`."));
                 });
     }
 
     @Bean
-    public Command ingestSessions() {
+    public Command ingestList() {
         return Command.builder()
-                .name("ingest sessions")
-                .description(INGEST_SESSIONS_COMMAND_DESCRIPTION)
-                .help(INGEST_SESSIONS_COMMAND_HELP)
+                .name("ingest list")
+                .description(INGEST_LIST_COMMAND_DESCRIPTION)
+                .help(INGEST_LIST_COMMAND_HELP)
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    List<IngestionStagingSession> sessions = stagingService.listSessions();
-                    if (sessions.isEmpty()) {
-                        ctx.outputWriter().println("No staging sessions found.");
+                    List<ImportView> imports = ingestionService.imports();
+                    PrintWriter out = ctx.outputWriter();
+                    if (imports.isEmpty()) {
+                        out.println("No imports yet. Stage one with `ingest file <path> --account <name>`.");
                         return;
                     }
-
-                    ctx.outputWriter().printf("%-4s %-12s %-8s %-6s %-20s %s%n",
-                            "ID", "Source", "Status", "Rows", "File", "Created");
-                    ctx.outputWriter().println("-".repeat(80));
-
-                    for (IngestionStagingSession s : sessions) {
-                        Map<String, Long> stats = stagingService.getSessionStats(s.getId());
-                        long pending = stats.getOrDefault("pending", 0L);
-                        long errors = stats.getOrDefault("errors", 0L);
-                        String statusFlag = pending > 0 ? " (" + pending + " pending)" : "";
-                        String errorFlag = errors > 0 ? " [" + errors + " errors]" : "";
-                        ctx.outputWriter().printf("%-4d %-12s %-8s %-6d %-20s %s%s%s%n",
-                                s.getId(), s.getSourceCode(), s.getStatus(),
-                                s.getTotalRows(), s.getFileName(),
-                                new java.util.Date(s.getCreatedAt()).toString().substring(4, 16),
-                                statusFlag, errorFlag);
+                    out.printf("%-4s  %-8s  %-23s  %-24s  %-28s  %s%n", "ID", "Status", "Dates", "Account", "From", "Records");
+                    for (ImportView i : imports) {
+                        out.printf("%-4d  %-8s  %-23s  %-24s  %-28s  %d%s%n", i.id(), i.status().name().toLowerCase(),
+                                DateUtil.formatDate(i.firstDate()) + " → " + DateUtil.formatDate(i.lastDate()),
+                                truncate(i.account(), 24), truncate(i.label(), 28), i.records(),
+                                i.unresolved() > 0 ? " (" + i.unresolved() + " need an account)" : "");
                     }
                 });
     }
@@ -102,122 +93,64 @@ public class IngestCommands {
                 .name("ingest review")
                 .description(INGEST_REVIEW_COMMAND_DESCRIPTION)
                 .help(INGEST_REVIEW_COMMAND_HELP)
-                .options(
-                        CommandOption.with().shortName('n').longName(SESSION_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('s').longName(STATUS_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('u').longName(UNMATCHED_ARG).required(false).type(Boolean.class).build()
-                )
+                .options(option('i', ID_ARG))
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    String sessionStr = argOrOption(ctx, 0, 'n', SESSION_ARG);
-                    if (sessionStr == null) throw new ValidationException(INGEST_REVIEW_SESSION_ARG_ERROR);
-
-                    Long sessionId = Long.parseLong(sessionStr);
-                    String statusStr = argOrOption(ctx, 1, 's', STATUS_ARG, null);
-                    boolean unmatchedOnly = Boolean.parseBoolean(argOrOption(ctx, 2, 'u', UNMATCHED_ARG, "false"));
-
-                    IngestedTransactionStatus statusFilter = null;
-                    if (statusStr != null) {
-                        try {
-                            statusFilter = IngestedTransactionStatus.valueOf(statusStr.toUpperCase());
-                        } catch (IllegalArgumentException e) {
-                            ctx.outputWriter().println(String.format(INGEST_REVIEW_INVALID_STATUS, statusStr));
-                            return;
-                        }
-                    }
-
-                    IngestionStagingSession session = stagingService.getSession(sessionId);
-                    List<IngestedStagedTransaction> rows;
-
-                    if (unmatchedOnly) {
-                        rows = stagingService.getStagedRows(sessionId, IngestedTransactionStatus.PENDING);
-                        rows = rows.stream()
-                                .filter(r -> r.getSuggestedAccount() == null && r.getOverrideAccount() == null)
-                                .toList();
-                    } else if (statusFilter != null) {
-                        rows = stagingService.getStagedRows(sessionId, statusFilter);
-                    } else {
-                        rows = stagingService.getStagedRows(sessionId, null);
-                    }
-
-                    if (rows.isEmpty()) {
-                        ctx.outputWriter().println(INGEST_REVIEW_NO_ROWS);
-                        return;
-                    }
-
-                    ctx.outputWriter().printf("Session %d (%s — %s) — %d row(s)%n%n",
-                            sessionId, session.getSourceCode(), session.getStatus(), rows.size());
-
-                    ctx.outputWriter().printf("%-3s %-8s %-14s %-40s %-10s %-25s %-6s%n",
-                            "#", "Status", "Date", "Description", "Amount", "Account", "Conf");
-                    ctx.outputWriter().println("-".repeat(120));
-
-                    for (IngestedStagedTransaction row : rows) {
-                        String dateStr = row.getParsedDate() != null
-                                ? org.hameed.hameedmoneycomputer.shared.DateUtil.formatDate(row.getParsedDate())
-                                : ANSI_YELLOW + row.getRawDate() + ANSI_RESET;
-
-                        String desc = row.getRawDescription().length() > 38
-                                ? row.getRawDescription().substring(0, 35) + "..."
-                                : row.getRawDescription();
-
-                        String amountStr = row.getParsedAmount() != null
-                                ? row.getParsedAmount().toPlainString()
-                                : ANSI_YELLOW + row.getRawAmount() + ANSI_RESET;
-
-                        Account acc = row.effectiveAccount();
-                        String accountStr = acc != null ? acc.getName() : ANSI_YELLOW + "—" + ANSI_RESET;
-                        if (accountStr.length() > 23) accountStr = accountStr.substring(0, 20) + "...";
-
-                        String confStr = row.getConfidence() != null ? row.getConfidence().toPlainString() : "—";
-
-                        String statusColor = switch (row.getStatus()) {
-                            case PENDING, DUPLICATE, DISCARDED -> ANSI_YELLOW;
-                            default -> "";
-                        };
-
-                        ctx.outputWriter().printf("%-3d %s%-8s%s %-14s %-40s %-10s %-25s %-6s%n",
-                                row.getRowIndex(), statusColor, row.getStatus(), ANSI_RESET,
-                                dateStr, desc, amountStr, accountStr, confStr);
-                    }
-
-                    if (unmatchedOnly || statusFilter == null) {
-                        Map<String, Long> stats = stagingService.getSessionStats(sessionId);
-                        ctx.outputWriter().println();
-                        ctx.outputWriter().printf("Stats: %d total | %d classified | %d pending | %d applied | %d discarded | %d duplicates | %d errors%n",
-                                stats.getOrDefault("total", 0L),
-                                stats.getOrDefault("classified", 0L),
-                                stats.getOrDefault("pending", 0L),
-                                stats.getOrDefault("applied", 0L),
-                                stats.getOrDefault("discarded", 0L),
-                                stats.getOrDefault("duplicate", 0L),
-                                stats.getOrDefault("errors", 0L));
-                    }
+                    printReview(ctx.outputWriter(), ingestionService.review(importId(ctx)));
                 });
     }
 
     @Bean
-    public Command ingestApply() {
+    public Command ingestAssign() {
         return Command.builder()
-                .name("ingest apply")
-                .description(INGEST_APPLY_COMMAND_DESCRIPTION)
-                .help(INGEST_APPLY_COMMAND_HELP)
-                .options(
-                        CommandOption.with().shortName('n').longName(SESSION_ARG).required(false).type(String.class).build()
-                )
+                .name("ingest assign")
+                .description(INGEST_ASSIGN_COMMAND_DESCRIPTION)
+                .help(INGEST_ASSIGN_COMMAND_HELP)
+                .options(option('i', ID_ARG), option('m', MERCHANT_ARG), option('l', LINE_ARG), option('t', TO_ARG))
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    String sessionStr = argOrOption(ctx, 0, 'n', SESSION_ARG);
-                    if (sessionStr == null) throw new ValidationException(INGEST_APPLY_SESSION_ARG_ERROR);
+                    long id = importId(ctx);
+                    String to = getOptionOrDefault(ctx, 't', TO_ARG, null);
+                    if (to == null) throw new ValidationException(INGEST_ASSIGN_TO_ARG_ERROR);
+                    String lineText = getOptionOrDefault(ctx, 'l', LINE_ARG, null);
+                    Integer line = lineText == null ? null : (int) parseId(lineText, LINE_ARG);
+                    String merchant = getOptionOrDefault(ctx, 'm', MERCHANT_ARG, null);
+                    int n = ingestionService.assign(id, line, merchant, to);
+                    ctx.outputWriter().println("Assigned " + n + " record(s) to " + to + ". `ingest review " + id
+                            + "` shows the import; once posted, later imports send this merchant there too.");
+                });
+    }
 
-                    Long sessionId = Long.parseLong(sessionStr);
-                    StagingService.ApplyResult result = stagingService.apply(sessionId);
+    @Bean
+    public Command ingestPost() {
+        return Command.builder()
+                .name("ingest post")
+                .description(INGEST_POST_COMMAND_DESCRIPTION)
+                .help(INGEST_POST_COMMAND_HELP)
+                .options(option('i', ID_ARG))
+                .availabilityProvider(availabilityProvider())
+                .exitStatusExceptionMapper(exceptionMapper())
+                .execute(ctx -> {
+                    printPosted(ctx.outputWriter(), ingestionService.post(importId(ctx)));
+                });
+    }
 
-                    ctx.outputWriter().printf("Applied %d row(s) to ledger (session %d). %d skipped, %d remaining pending, %d discarded.%n",
-                            result.applied(), result.sessionId(), result.skipped(),
-                            result.remainingPending(), result.discarded());
+    @Bean
+    public Command ingestUndo() {
+        return Command.builder()
+                .name("ingest undo")
+                .description(INGEST_UNDO_COMMAND_DESCRIPTION)
+                .help(INGEST_UNDO_COMMAND_HELP)
+                .options(option('i', ID_ARG))
+                .availabilityProvider(availabilityProvider())
+                .exitStatusExceptionMapper(exceptionMapper())
+                .execute(ctx -> {
+                    UndoResult r = ingestionService.undo(importId(ctx));
+                    ctx.outputWriter().println("Undid import #" + r.importRun().id() + ": reversed " + r.reversed()
+                            + " transaction(s)" + (r.released() > 0 ? "; " + r.released()
+                            + " stay (entered by hand or confirmed by another import)" : "") + ".");
                 });
     }
 
@@ -227,63 +160,157 @@ public class IngestCommands {
                 .name("ingest discard")
                 .description(INGEST_DISCARD_COMMAND_DESCRIPTION)
                 .help(INGEST_DISCARD_COMMAND_HELP)
-                .options(
-                        CommandOption.with().shortName('n').longName(SESSION_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('r').longName(ROW_ARG).required(false).type(String.class).build()
-                )
+                .options(option('i', ID_ARG))
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    String sessionStr = argOrOption(ctx, 0, 'n', SESSION_ARG);
-                    if (sessionStr == null) throw new ValidationException(INGEST_DISCARD_SESSION_ARG_ERROR);
-
-                    Long sessionId = Long.parseLong(sessionStr);
-                    String rowStr = argOrOption(ctx, 1, 'r', ROW_ARG, null);
-
-                    if (rowStr != null) {
-                        stagingService.discard(sessionId, Long.parseLong(rowStr));
-                        ctx.outputWriter().println("Row " + rowStr + " discarded.");
-                    } else {
-                        stagingService.cancelSession(sessionId);
-                        ctx.outputWriter().println("Session " + sessionId + " cancelled.");
-                    }
+                    long id = importId(ctx);
+                    ingestionService.discard(id);
+                    ctx.outputWriter().println("Discarded import #" + id + ".");
                 });
     }
 
     @Bean
-    public Command ingestEdit() {
+    public Command addRule() {
         return Command.builder()
-                .name("ingest edit")
-                .description(INGEST_EDIT_COMMAND_DESCRIPTION)
-                .help(INGEST_EDIT_COMMAND_HELP)
-                .options(
-                        CommandOption.with().shortName('n').longName(SESSION_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('r').longName(ROW_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('f').longName(FIELD_ARG).required(false).type(String.class).build(),
-                        CommandOption.with().shortName('v').longName(VALUE_ARG).required(false).type(String.class).build()
-                )
+                .name("rule add")
+                .description(RULE_ADD_COMMAND_DESCRIPTION)
+                .help(RULE_ADD_COMMAND_HELP)
+                .options(option('p', PATTERN_ARG), option('t', TARGET_ARG))
                 .availabilityProvider(availabilityProvider())
                 .exitStatusExceptionMapper(exceptionMapper())
                 .execute(ctx -> {
-                    String sessionStr = argOrOption(ctx, 0, 'n', SESSION_ARG);
-                    if (sessionStr == null) throw new ValidationException(INGEST_EDIT_SESSION_ARG_ERROR);
-                    String rowStr = argOrOption(ctx, 1, 'r', ROW_ARG);
-                    if (rowStr == null) throw new ValidationException(INGEST_EDIT_ROW_ARG_ERROR);
-                    String field = argOrOption(ctx, 2, 'f', FIELD_ARG);
-                    if (field == null) throw new ValidationException(INGEST_EDIT_FIELD_ARG_ERROR);
-                    String value = argOrOption(ctx, 3, 'v', VALUE_ARG);
-                    if (value == null) throw new ValidationException(INGEST_EDIT_VALUE_ARG_ERROR);
-
-                    Long sessionId = Long.parseLong(sessionStr);
-                    Long rowIndex = Long.parseLong(rowStr);
-
-                    stagingService.editRow(sessionId, rowIndex, field, value);
-                    ctx.outputWriter().printf("Row %d in session %d updated (%s = %s).%n", rowIndex, sessionId, field, value);
-                    ctx.outputWriter().println("Run " + ANSI_CYAN + "ingest review --session " + sessionId + ANSI_RESET + " to view.");
+                    String pattern = argOrOption(ctx, 0, 'p', PATTERN_ARG);
+                    if (pattern == null) throw new ValidationException(RULE_ADD_PATTERN_ARG_ERROR);
+                    String target = argOrOption(ctx, 1, 't', TARGET_ARG);
+                    if (target == null) throw new ValidationException(RULE_ADD_TARGET_ARG_ERROR);
+                    ingestionService.addRule(pattern, target);
+                    ctx.outputWriter().println("Added rule: '" + pattern + "' → " + target + ".");
                 });
     }
 
-    private static final String ANSI_RESET = "\033[0m";
-    private static final String ANSI_CYAN = "\033[36m";
-    private static final String ANSI_YELLOW = "\033[33m";
+    // ─── rendering ──────────────────────────────────────────────────────────────
+
+    private record GroupKey(String merchant, String counter, String how, String action) {}
+
+    private static void printReview(PrintWriter out, ImportReview review) {
+        ImportView i = review.importRun();
+        out.println("Import #" + i.id() + "  " + i.label() + " → " + i.account() + "  (" + i.status().name().toLowerCase()
+                + "; " + i.source() + " v" + i.sourceVersion() + ")");
+        out.println("  " + DateUtil.formatDate(i.firstDate()) + " → " + DateUtil.formatDate(i.lastDate()) + " · "
+                + i.records() + " record(s) · " + i.duplicates() + " already recorded · " + i.unresolved()
+                + " need an account · " + i.balances() + " balance check(s)");
+        out.println();
+
+        Map<GroupKey, List<ImportReview.Line>> groups = new LinkedHashMap<>();
+        for (ImportReview.Line line : review.lines()) {
+            if (line.type() == EventType.BALANCE) continue;
+            String merchant = line.merchant().isBlank() ? "(" + line.type().name().toLowerCase() + ")" : line.merchant();
+            GroupKey key = new GroupKey(merchant, line.counter() == null ? "?" : line.counter(),
+                    how(line), action(line));
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(line);
+        }
+        NumberFormat nf = amounts();
+        out.printf("  %-28s %5s  %22s  %-26s %-10s %s%n", "Merchant", "Rows", "Total", "Other side", "How", "Posting");
+        groups.forEach((key, lines) -> {
+            Money first = lines.getFirst().delta();
+            boolean oneAsset = lines.stream().allMatch(l -> l.delta().asset().equals(first.asset()));
+            String total = oneAsset
+                    ? nf.format(lines.stream().map(l -> l.delta().amount()).reduce(BigDecimal.ZERO, BigDecimal::add)) + " " + first.asset()
+                    : "(mixed)";
+            out.printf("  %-28s %5d  %22s  %-26s %-10s %s%n", truncate(key.merchant(), 28), lines.size(), total,
+                    truncate(key.counter(), 26), key.how(), key.action());
+            out.println("      " + lineList(lines));
+        });
+
+        if (!review.checks().isEmpty()) {
+            out.println();
+            out.println("  Balance checks (after posting):");
+            for (ImportReview.Check c : review.checks()) {
+                out.printf("    %s line %d  %s on %s: source %s, ledger %s%n", c.ok() ? "✓" : "✗", c.line(), c.account(),
+                        DateUtil.formatDate(c.date()), format(nf, c.stated()), format(nf, c.projected()));
+            }
+        }
+        if (!review.totals().isEmpty()) {
+            out.println();
+            out.println("  Totals in the source:");
+            for (ImportReview.Total t : review.totals()) {
+                out.printf("    %-28s in %s, out %s, net %s%n", truncate(t.account(), 28), format(nf, t.in()), format(nf, t.out()),
+                        format(nf, Money.of(t.in().amount().subtract(t.out().amount()), t.in().asset())));
+            }
+        }
+        for (String warning : review.warnings()) {
+            out.println("  ! " + warning);
+        }
+        out.println();
+    }
+
+    /** How the other side was found. */
+    private static String how(ImportReview.Line line) {
+        return switch (line.resolution()) {
+            case COLUMN -> "column";
+            case MATCHED -> "match";
+            case ROLE -> "role";
+            case HISTORY -> "history";
+            case RULE -> "rule";
+            case ASSIGNED -> "assigned";
+            case OWN -> "own";
+            case ASSERTION -> "check";
+            case UNRESOLVED -> "-";
+        };
+    }
+
+    private static String lineList(List<ImportReview.Line> lines) {
+        int shown = 15;
+        String list = String.join(", ", lines.stream().limit(shown).map(l -> String.valueOf(l.line())).toList());
+        return (lines.size() == 1 ? "line " : "lines ") + list + (lines.size() > shown ? " … (+" + (lines.size() - shown) + ")" : "");
+    }
+
+    private static String action(ImportReview.Line line) {
+        if (line.action() == null) {
+            return "";
+        }
+        return switch (line.action()) {
+            case POST -> "posts new";
+            case CONFIRM -> "confirms " + line.confirms();
+            case SKIP -> "skipped (already recorded)";
+            case WAIT -> "waits: needs an account";
+            case CHECK -> "check";
+        };
+    }
+
+    private static void printPosted(PrintWriter out, PostResult r) {
+        out.println("Posted import #" + r.importRun().id() + ": " + r.posted() + " new transaction(s), " + r.confirmed()
+                + " already in the ledger, " + r.skipped() + " skipped as already recorded"
+                + (r.fees() > 0 ? ", " + r.fees() + " fee(s)" : "")
+                + (r.checks() > 0 ? "; " + r.checks() + " balance check(s) agree" : "") + ".");
+    }
+
+    private static String format(NumberFormat nf, Money money) {
+        return nf.format(money.amount()) + " " + money.asset();
+    }
+
+    private static NumberFormat amounts() {
+        NumberFormat nf = twoDecimals();
+        nf.setMaximumFractionDigits(10);
+        return nf;
+    }
+
+    private static long importId(CommandContext ctx) {
+        String raw = argOrOption(ctx, 0, 'i', ID_ARG);
+        if (raw == null) throw new ValidationException(IMPORT_ID_ARG_ERROR);
+        return parseId(raw, "import id");
+    }
+
+    private static String truncate(String s, int max) {
+        return s == null ? "" : s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    }
+
+    private static CommandOption option(char shortName, String longName) {
+        var builder = CommandOption.with().longName(longName).required(false).type(String.class);
+        if (shortName != 0) {
+            builder = builder.shortName(shortName);
+        }
+        return builder.build();
+    }
 }

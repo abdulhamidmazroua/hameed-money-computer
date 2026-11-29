@@ -60,7 +60,7 @@ public class SetupService {
         LIABILITY_FOLDERS.forEach(name -> createIfMissing(name, AccountType.LIABILITY, null, created));
         INCOME.forEach(name -> createIfMissing(name, AccountType.INCOME, currency, created));
         EXPENSES.forEach(name -> createIfMissing(name, AccountType.EXPENSE, currency, created));
-        created.add(accountService.feesAccount(currency).getName());
+        created.add(accountService.roleAccount(currency, SystemRole.FEES).getName());
         return created;
     }
 

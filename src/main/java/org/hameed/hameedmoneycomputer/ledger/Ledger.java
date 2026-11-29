@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -20,21 +19,18 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class Ledger {
 
-    static final String MANUAL_SOURCE = "MANUAL_ENTRY";
     static final int MAX_DESCRIPTION = 500;
 
     private final TransactionStore transactions;
-    private final SourceSystemStore sources;
     private final Clock clock;
 
     /**
      * A transaction to post. {@code fromAmount} is in the from-account's asset and {@code toAmount} in the
-     * to-account's. {@code source} defaults to manual entry.
+     * to-account's. {@code origin} defaults to {@link TransactionOrigin#MANUAL}.
      */
     @Builder
     public record Posting(Account from, Account to, BigDecimal fromAmount, BigDecimal toAmount, LocalDate date,
-                          String description, SourceSystem source, String externalRef, Map<String, String> metadata,
-                          Long feeForId, Long reversalOfId) {
+                          String description, TransactionOrigin origin, Long feeForId, Long reversalOfId) {
     }
 
     public Transaction post(Posting p) {
@@ -72,9 +68,7 @@ public class Ledger {
                 .toAmount(p.toAmount())
                 .feeForId(p.feeForId())
                 .reversalOfId(p.reversalOfId())
-                .externalRefId(p.externalRef())
-                .sourceSystem(p.source() != null ? p.source() : manualSource())
-                .metadata(p.metadata())
+                .origin(p.origin() != null ? p.origin() : TransactionOrigin.MANUAL)
                 .createdAt(clock.instant())
                 .build());
     }
@@ -83,12 +77,12 @@ public class Ledger {
      * Posts the mirror image of {@code original} on the same date, so balances and reports for that day exclude both.
      * Fees charged on the original are not included; reverse them separately.
      */
-    public Transaction reverse(Transaction original) {
-        return reverse(original, null);
+    public Transaction reverse(Transaction original, TransactionOrigin origin) {
+        return reverse(original, null, origin);
     }
 
-    /** As {@link #reverse(Transaction)}; {@code feeForId} links a reversed fee to the reversal of its transaction. */
-    public Transaction reverse(Transaction original, Long feeForId) {
+    /** As {@link #reverse(Transaction, TransactionOrigin)}; {@code feeForId} links a reversed fee to the reversal of its transaction. */
+    public Transaction reverse(Transaction original, Long feeForId, TransactionOrigin origin) {
         if (original.getReversalOfId() != null) {
             throw new BusinessRuleException("Transaction #" + original.getId() + " is itself a reversal (of #"
                     + original.getReversalOfId() + ") and cannot be reversed.");
@@ -106,12 +100,8 @@ public class Ledger {
                 .description(description.length() > MAX_DESCRIPTION ? description.substring(0, MAX_DESCRIPTION) : description)
                 .feeForId(feeForId)
                 .reversalOfId(original.getId())
+                .origin(origin)
                 .build());
-    }
-
-    SourceSystem manualSource() {
-        return sources.findByCode(MANUAL_SOURCE)
-                .orElseThrow(() -> new BusinessRuleException(MANUAL_SOURCE + " source system not found in seed data."));
     }
 
     private static void requireLeaf(Account account, String side) {

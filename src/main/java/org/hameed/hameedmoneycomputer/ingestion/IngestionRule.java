@@ -6,12 +6,14 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hameed.hameedmoneycomputer.ledger.Account;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
+import java.time.Instant;
 
+/**
+ * Classifies a one-sided record: when {@code matchPattern} (a case-insensitive regular expression) is found in its
+ * description or merchant, its other side is {@code targetAccount}. Rules are tried by priority, highest first.
+ */
 @Entity
-@EntityListeners(AuditingEntityListener.class)
 @Table(name = "ingestion_rules")
 @Data
 @NoArgsConstructor
@@ -31,10 +33,8 @@ public class IngestionRule {
     private Account targetAccount;
 
     @Column(nullable = false)
-    private Integer priority = 0;
+    private int priority;
 
-    @Column(nullable = false, updatable = false)
-    @CreatedDate
-    private Long createdAt;
-
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
 }

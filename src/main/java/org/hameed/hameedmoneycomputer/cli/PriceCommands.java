@@ -15,7 +15,6 @@ import org.springframework.shell.core.command.Command;
 import org.springframework.shell.core.command.CommandOption;
 
 import java.io.PrintWriter;
-import java.nio.file.Path;
 
 import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
 import static org.hameed.hameedmoneycomputer.cli.CommandsUtil.*;
@@ -66,7 +65,7 @@ public class PriceCommands {
                 .execute(ctx -> {
                     String file = argOrOption(ctx, 0, 'f', FILE_ARG);
                     if (file == null) throw new ValidationException(PRICE_IMPORT_FILE_ARG_ERROR);
-                    PriceImport result = priceService.importPrices(Path.of(file.trim()));
+                    PriceImport result = priceService.importPrices(userPath(file));
                     ctx.outputWriter().printf("Imported %d price(s) for %d pair(s), %s → %s (manual).%n", result.prices(),
                             result.pairs(), DateUtil.formatDate(result.first()), DateUtil.formatDate(result.last()));
                 });

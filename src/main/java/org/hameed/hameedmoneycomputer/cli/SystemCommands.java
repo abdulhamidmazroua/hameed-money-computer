@@ -1,8 +1,6 @@
 package org.hameed.hameedmoneycomputer.cli;
 
 import lombok.RequiredArgsConstructor;
-import org.hameed.hameedmoneycomputer.ingestion.IngestionRuleService;
-import org.hameed.hameedmoneycomputer.ingestion.RuleCreateDto;
 import org.hameed.hameedmoneycomputer.ledger.AccountService;
 import org.hameed.hameedmoneycomputer.ledger.SetupService;
 import org.hameed.hameedmoneycomputer.shared.BackupService;
@@ -10,7 +8,10 @@ import org.hameed.hameedmoneycomputer.shared.ValidationException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
+import org.springframework.shell.core.command.CommandArgument;
 import org.springframework.shell.core.command.CommandOption;
+import org.springframework.shell.core.command.CommandRegistry;
+import org.springframework.shell.core.utils.Utils;
 import org.springframework.shell.jline.tui.component.flow.ComponentFlow;
 
 import java.nio.file.Path;
@@ -23,7 +24,6 @@ import static org.hameed.hameedmoneycomputer.cli.CommandConstants.*;
 public class SystemCommands {
 
     private final AccountService accountService;
-    private final IngestionRuleService ingestionRuleService;
     private final SetupService setupService;
     private final BackupService backupService;
     private final ComponentFlow.Builder componentFlowBuilder;
@@ -59,39 +59,6 @@ public class SystemCommands {
                         ctx.outputWriter().println("Next: add your real accounts, e.g. `account init --name \"Wallet\" --asset "
                                 + result.baseCurrency() + " --balance <amount>`.");
                     }
-                });
-    }
-
-    @Bean
-    public Command addRule() {
-        return Command.builder()
-                .name("rule add")
-                .description(RULE_ADD_COMMAND_DESCRIPTION)
-                .help(RULE_ADD_COMMAND_HELP)
-                .options(CommandOption.with()
-                                .shortName('p')
-                                .longName(PATTERN_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build(),
-                        CommandOption.with()
-                                .shortName('t')
-                                .longName(TARGET_ARG)
-                                .required(false)
-                                .type(String.class)
-                                .build())
-                .availabilityProvider(availabilityProvider())
-                .exitStatusExceptionMapper(exceptionMapper())
-                .execute(ctx -> {
-                    String match = argOrOption(ctx, 0, 'p', PATTERN_ARG);
-                    if (match == null) throw new ValidationException(RULE_ADD_PATTERN_ARG_ERROR);
-                    String target = argOrOption(ctx, 1, 't', TARGET_ARG);
-                    if (target == null) throw new ValidationException(RULE_ADD_TARGET_ARG_ERROR);
-
-                    ingestionRuleService.addRule(new RuleCreateDto(
-                            match,
-                            parseId(target, TARGET_ARG)
-                    ));
                 });
     }
 
@@ -216,6 +183,35 @@ public class SystemCommands {
                     } catch (Exception e) {
                         throw new RuntimeException("Backup failed: " + e.getMessage(), e);
                     }
+                });
+    }
+
+    /**
+     * Replaces Spring Shell's {@code help} (switched off in application.properties), which lists a command's options
+     * but never its own help text: {@code help <command>} prints that text, {@code help} lists the commands.
+     */
+    @Bean
+    public Command help() {
+        return Command.builder()
+                .name("help")
+                .description(HELP_COMMAND_DESCRIPTION)
+                .help(HELP_COMMAND_HELP)
+                .group(BUILT_IN_GROUP)
+                .execute(ctx -> {
+                    CommandRegistry registry = ctx.commandRegistry();
+                    String name = String.join(" ", ctx.parsedInput().arguments().stream().map(CommandArgument::value).toList());
+                    Command command = name.isBlank() ? null : registry.getCommandByName(name);
+                    if (command != null) {
+                        String help = command.getHelp();
+                        ctx.outputWriter().println(help != null && !help.isBlank() ? help
+                                : command.getName() + " - " + command.getDescription());
+                    } else {
+                        if (!name.isBlank()) {
+                            ctx.outputWriter().println("No command '" + name + "'.\n");
+                        }
+                        ctx.outputWriter().println(Utils.formatAvailableCommands(registry));
+                    }
+                    ctx.outputWriter().flush();
                 });
     }
 
